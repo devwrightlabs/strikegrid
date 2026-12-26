@@ -1,0 +1,40 @@
+{
+  "source": "Poly Haven API (https://api.polyhaven.com)",
+  "license": "CC0 1.0 Universal (Public Domain)",
+  "fetchedAt": "2026-12-26T01:48:15.978Z",
+  "textures": {
+    "concrete": {
+      "id": "brushed_concrete_03",
+      "label": "Brushed Concrete 03 (Arena Walls)",
+      "files": {
+        "diffuse": "/assets/pbr/concrete_diffuse.webp",
+        "normal": "/assets/pbr/concrete_normal.webp",
+        "roughness": "/assets/pbr/concrete_roughness.webp"
+      }
+    },
+    "asphalt": {
+      "id": "asphalt_03",
+      "label": "Asphalt 03 (Arena Tactical Floor)",
+      "files": {
+        "diffuse": "/assets/pbr/asphalt_diffuse.webp",
+        "normal": "/assets/pbr/asphalt_normal.webp",
+        "roughness": "/assets/pbr/asphalt_roughness.webp"
+      }
+    },
+    "crate": {
+      "id": "container_side",
+      "label": "Container Side (Tactical Steel Crates)",
+      "files": {
+        "diffuse": "/assets/pbr/crate_diffuse.webp",
+        "normal": "/assets/pbr/crate_normal.webp",
+        "roughness": "/assets/pbr/crate_roughness.webp"
+      }
+    }
+  },
+  "environment": {
+    "id": "courtyard_night",
+    "label": "Courtyard Night (Equirectangular Skybox & IBL)",
+    "file": "/assets/pbr/env_sky.webp",
+    "bytes": 51566
+  }
+}

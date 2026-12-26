@@ -6,13 +6,13 @@ import {
   Play,
   Radar,
   RefreshCw,
-  Shield,
   Settings,
+  Shield,
   Volume2,
   VolumeX,
   Zap,
 } from "lucide-react";
-import { useEffect, useRef, useState, type TouchEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   ArenaEngine,
   type HudSnapshot,
@@ -20,12 +20,13 @@ import {
   type MatchResultSummary,
 } from "../game/ArenaEngine";
 import { ARENA_HALF } from "../game/ArenaMap";
+import { MultiTouchController } from "../game/touchControls";
 import { WEAPON_LIST, WEAPONS, type WeaponId } from "../game/Weapons";
 import { submitMatchReport, type MatchReportResponse } from "../lib/api";
-import { sfx } from "../lib/sfx";
-import { MvpCard } from "./MvpCard";
-import { HudSettingsModal } from "./HudSettingsModal";
 import { TOUCH_SCALE_PX, type HudSettings } from "../lib/hudSettings";
+import { sfx } from "../lib/sfx";
+import { HudSettingsModal } from "./HudSettingsModal";
+import { MvpCard } from "./MvpCard";
 
 interface ArenaViewProps {
   mode: MatchMode;
@@ -60,24 +61,46 @@ export function ArenaView({
 }: ArenaViewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ArenaEngine | null>(null);
+  const touchCtrlRef = useRef<MultiTouchController>(new MultiTouchController({ maxRadius: 40, adsMode: "toggle" }));
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const [hud, setHud] = useState<HudSnapshot | null>(null);
-  const muted = !settings.sfxEnabled;
+  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number; sprinting: boolean }>({
+    x: 0,
+    y: 0,
+    sprinting: false,
+  });
+  const [firingUi, setFiringUi] = useState(false);
   const [matchSummary, setMatchSummary] = useState<MatchResultSummary | null>(null);
   const [matchReport, setMatchReport] = useState<MatchReportResponse | null>(null);
   const [matchKey, setMatchKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeRoom, setActiveRoom] = useState(roomCode);
 
-  // Dual-stick mobile touch state
-  const joyOrigin = useRef<{ x: number; y: number } | null>(null);
-  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const lookLast = useRef<{ x: number; y: number } | null>(null);
+  const muted = !settings.sfxEnabled;
+
+  const handleToggleMute = useCallback(() => {
+    const cur = settingsRef.current;
+    const next = { ...cur, sfxEnabled: !cur.sfxEnabled };
+    sfx.setEnabled(next.sfxEnabled);
+    onSettingsChange(next);
+  }, [onSettingsChange]);
+
+  const syncTouchToEngine = useCallback(() => {
+    const snap = touchCtrlRef.current.getSnapshot();
+    setJoyKnob({ x: snap.knobX, y: snap.knobY, sprinting: snap.sprinting });
+    setFiringUi(snap.firing);
+    engineRef.current?.setTouchMove(snap.moveX, snap.moveY, snap.sprinting);
+    engineRef.current?.setTouchFire(snap.firing);
+  }, []);
 
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
     setMatchSummary(null);
     setMatchReport(null);
+    touchCtrlRef.current.reset();
 
     const engine = new ArenaEngine({
       container: el,
@@ -86,8 +109,10 @@ export function ArenaView({
       username,
       initialWeapon,
       onChallengeEvent,
+      onToggleMute: handleToggleMute,
       onHud: (snapshot) => setHud(snapshot),
       onMatchEnd: async (summary) => {
+        touchCtrlRef.current.reset();
         setMatchSummary(summary);
         const rep = await submitMatchReport({
           uid,
@@ -107,117 +132,221 @@ export function ArenaView({
     });
     engineRef.current = engine;
 
+    const handleGlobalRelease = (e: PointerEvent) => {
+      const before = touchCtrlRef.current.getSnapshot();
+      touchCtrlRef.current.releasePointer(e.pointerId);
+      const after = touchCtrlRef.current.getSnapshot();
+      if (
+        before.movePointerId !== after.movePointerId ||
+        before.firePointerId !== after.firePointerId
+      ) {
+        setJoyKnob({ x: after.knobX, y: after.knobY, sprinting: after.sprinting });
+        setFiringUi(after.firing);
+        engine.setTouchMove(after.moveX, after.moveY, after.sprinting);
+        engine.setTouchFire(after.firing);
+      }
+    };
+
+    window.addEventListener("pointerup", handleGlobalRelease);
+    window.addEventListener("pointercancel", handleGlobalRelease);
+
     return () => {
+      window.removeEventListener("pointerup", handleGlobalRelease);
+      window.removeEventListener("pointercancel", handleGlobalRelease);
       engine.dispose();
       engineRef.current = null;
     };
-  }, [mode, activeRoom, username, uid, initialWeapon, matchKey]);
+  }, [mode, activeRoom, username, uid, initialWeapon, matchKey, handleToggleMute]);
 
-  const handleJoyStart = (e: TouchEvent<HTMLDivElement>) => {
-    const t = e.changedTouches[0];
-    if (!t) return;
-    joyOrigin.current = { x: t.clientX, y: t.clientY };
+  // --- Independent Multi-Touch Pointer Handlers ---
+  const handleMoveDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* synthetic or unsupported pointer */ }
+    if (touchCtrlRef.current.onMoveDown(e.pointerId, e.clientX, e.clientY)) {
+      syncTouchToEngine();
+    }
   };
 
-  const handleJoyMove = (e: TouchEvent<HTMLDivElement>) => {
-    const t = e.changedTouches[0];
-    if (!t || !joyOrigin.current) return;
-    const maxR = 38;
-    const dx = Math.max(-maxR, Math.min(maxR, t.clientX - joyOrigin.current.x));
-    const dy = Math.max(-maxR, Math.min(maxR, t.clientY - joyOrigin.current.y));
-    setJoyKnob({ x: dx, y: dy });
-    engineRef.current?.setTouchMove(dx / maxR, dy / maxR);
+  const handleMoveMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (touchCtrlRef.current.onMoveMove(e.pointerId, e.clientX, e.clientY)) {
+      syncTouchToEngine();
+    }
   };
 
-  const handleJoyEnd = () => {
-    joyOrigin.current = null;
-    setJoyKnob({ x: 0, y: 0 });
-    engineRef.current?.setTouchMove(0, 0);
+  const handleMoveUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (touchCtrlRef.current.onMoveUp(e.pointerId)) {
+      syncTouchToEngine();
+    }
   };
 
-  const handleLookStart = (e: TouchEvent<HTMLDivElement>) => {
-    const t = e.changedTouches[0];
-    if (!t) return;
-    lookLast.current = { x: t.clientX, y: t.clientY };
+  const handleLookDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* synthetic or unsupported pointer */ }
+    touchCtrlRef.current.onLookDown(e.pointerId, e.clientX, e.clientY);
   };
 
-  const handleLookMove = (e: TouchEvent<HTMLDivElement>) => {
-    const t = e.changedTouches[0];
-    if (!t || !lookLast.current) return;
-    const dx = t.clientX - lookLast.current.x;
-    const dy = t.clientY - lookLast.current.y;
-    lookLast.current = { x: t.clientX, y: t.clientY };
-    engineRef.current?.addTouchLook(dx, dy);
+  const handleLookMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const delta = touchCtrlRef.current.onLookMove(e.pointerId, e.clientX, e.clientY);
+    if (delta) {
+      engineRef.current?.addTouchLook(delta.dx, delta.dy);
+    }
   };
 
-  const handleLookEnd = () => {
-    lookLast.current = null;
+  const handleLookUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    touchCtrlRef.current.onLookUp(e.pointerId);
   };
 
-  const activeWeapon = hud ? WEAPONS[hud.weaponId] : WEAPONS[initialWeapon];
+  const handleFireDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* synthetic or unsupported pointer */ }
+    if (touchCtrlRef.current.onFireDown(e.pointerId)) {
+      const snap = touchCtrlRef.current.getSnapshot();
+      setFiringUi(snap.firing);
+      engineRef.current?.setTouchFire(true);
+    }
+  };
+
+  const handleFireUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (touchCtrlRef.current.onFireUp(e.pointerId)) {
+      setFiringUi(false);
+      engineRef.current?.setTouchFire(false);
+    }
+  };
+
+  const handleAdsDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (touchCtrlRef.current.onAdsDown(e.pointerId)) {
+      const snap = touchCtrlRef.current.getSnapshot();
+      engineRef.current?.setAds(snap.ads);
+    }
+  };
+
+  const handleAdsUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    touchCtrlRef.current.onAdsUp(e.pointerId);
+  };
+
+  const weaponCfg = WEAPONS[hud?.weaponId ?? initialWeapon];
+  const ammoRatio = hud
+    ? hud.reloading
+      ? hud.reloadProgress
+      : Math.max(0, Math.min(1, hud.ammo / Math.max(1, hud.magSize)))
+    : 1;
+  const arcRadius = 22;
+  const arcCircumference = 2 * Math.PI * arcRadius;
+  const arcDashOffset = arcCircumference * (1 - ammoRatio);
+
+  const scalePx = TOUCH_SCALE_PX[settings.touchScale];
+  const isLeftHanded = settings.handedness === "left";
+
+  const damageGradient =
+    hud && hud.damageFlash > 0.04
+      ? hud.damageSide === "left"
+        ? `radial-gradient(circle at 0% 50%, rgba(244,63,94,${hud.damageFlash * 0.55}), transparent 55%)`
+        : hud.damageSide === "right"
+          ? `radial-gradient(circle at 100% 50%, rgba(244,63,94,${hud.damageFlash * 0.55}), transparent 55%)`
+          : hud.damageSide === "back"
+            ? `radial-gradient(circle at 50% 100%, rgba(244,63,94,${hud.damageFlash * 0.55}), transparent 55%)`
+            : `radial-gradient(circle at 50% 0%, rgba(244,63,94,${hud.damageFlash * 0.55}), transparent 55%)`
+      : "none";
 
   return (
-    <div className="fixed inset-0 h-full w-full overflow-hidden bg-[#070B14] select-none touch-none">
-      {/* 3D WebGL2 Mount */}
+    <div
+      className="arena-touch-surface relative h-[100dvh] w-screen overflow-hidden bg-[#070a10] text-slate-100"
+      data-testid="arena-root"
+    >
+      {/* Full-bleed 3D WebGL2 Canvas */}
       <div
         ref={mountRef}
         onClick={() => engineRef.current?.requestPointerLock()}
-        className="absolute inset-0 h-full w-full"
+        className="arena-touch-surface absolute inset-0 h-full w-full"
       />
 
-      {/* Sniper Scope Vignette */}
+      {/* Right-side Look/Aim Pointer Surface (independent of left stick & buttons) */}
+      <div
+        onPointerDown={handleLookDown}
+        onPointerMove={handleLookMove}
+        onPointerUp={handleLookUp}
+        onPointerCancel={handleLookUp}
+        data-testid="arena-look-zone"
+        className={`arena-touch-surface absolute inset-y-0 z-10 w-[58%] ${isLeftHanded ? "left-0" : "right-0"}`}
+      />
+
+      {/* Directional Damage Vignette */}
+      {hud && hud.damageFlash > 0.04 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-75"
+          style={{ background: damageGradient }}
+        />
+      )}
+
+      {/* Sniper Scope Overlay when Longshot ADS active */}
       {hud?.scoped && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/70">
-          <div className="relative h-64 w-64 rounded-full border-2 border-amber-400/80 bg-transparent shadow-[0_0_0_9999px_rgba(2,6,23,0.82)]">
-            <div className="absolute inset-x-0 top-1/2 h-px bg-amber-400/70" />
-            <div className="absolute inset-y-0 left-1/2 w-px bg-amber-400/70" />
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <div className="h-64 w-64 rounded-full border-2 border-amber-400/80 shadow-[0_0_0_9999px_rgba(4,7,12,0.82)]">
+            <div className="relative h-full w-full">
+              <div className="absolute inset-x-0 top-1/2 h-px bg-amber-300/70" />
+              <div className="absolute inset-y-0 left-1/2 w-px bg-amber-300/70" />
+            </div>
           </div>
         </div>
       )}
 
-      {/* Center Crosshair + Hit Marker */}
-      {hud?.alive && !hud.paused && !hud.matchEnded && (
+      {/* Dynamic Crosshair + Hit-Marker */}
+      {hud?.alive && !hud?.paused && !hud?.scoped && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-          <div className="relative h-8 w-8">
-            <span className="absolute left-1/2 top-0 h-2.5 w-0.5 -translate-x-1/2 bg-cyan-300" />
-            <span className="absolute bottom-0 left-1/2 h-2.5 w-0.5 -translate-x-1/2 bg-cyan-300" />
-            <span className="absolute left-0 top-1/2 h-0.5 w-2.5 -translate-y-1/2 bg-cyan-300" />
-            <span className="absolute right-0 top-1/2 h-0.5 w-2.5 -translate-y-1/2 bg-cyan-300" />
-            <span className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-400" />
+          <div className="relative flex items-center justify-center">
+            <span
+              className="absolute h-2.5 w-0.5 bg-white/90 transition-transform duration-100"
+              style={{ transform: `translateY(${hud.ads ? -6 : -11}px)` }}
+            />
+            <span
+              className="absolute h-2.5 w-0.5 bg-white/90 transition-transform duration-100"
+              style={{ transform: `translateY(${hud.ads ? 6 : 11}px)` }}
+            />
+            <span
+              className="absolute h-0.5 w-2.5 bg-white/90 transition-transform duration-100"
+              style={{ transform: `translateX(${hud.ads ? -6 : -11}px)` }}
+            />
+            <span
+              className="absolute h-0.5 w-2.5 bg-white/90 transition-transform duration-100"
+              style={{ transform: `translateX(${hud.ads ? 6 : 11}px)` }}
+            />
+            <span className="h-1 w-1 rounded-full bg-cyan-300" />
 
+            {/* Directional X Hit-Marker */}
             {hud.hitMarker !== "none" && (
               <div
-                className={`absolute inset-0 flex items-center justify-center text-lg font-black ${
+                className={`absolute h-6 w-6 ${
                   hud.hitMarker === "kill"
                     ? "text-rose-500"
                     : hud.hitMarker === "head"
-                      ? "text-amber-300"
+                      ? "text-amber-400"
                       : "text-white"
                 }`}
               >
-                ×
+                <span className="absolute left-1/2 top-1/2 h-0.5 w-6 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-current" />
+                <span className="absolute left-1/2 top-1/2 h-0.5 w-6 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-current" />
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* Top HUD Bar */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3">
-        {/* Radar Minimap */}
-        <div className="pointer-events-auto flex flex-col gap-1.5">
-          <div
-            aria-label="Tactical Radar Minimap"
-            className={`relative h-20 w-20 overflow-hidden rounded-full border-2 bg-slate-950/80 backdrop-blur-sm sm:h-24 sm:w-24 ${
-              hud?.uavActive ? "border-amber-400 shadow-lg shadow-amber-500/30" : "border-cyan-500/50"
-            }`}
-          >
-            <div className="absolute inset-x-0 top-1/2 h-px bg-cyan-500/20" />
-            <div className="absolute inset-y-0 left-1/2 w-px bg-cyan-500/20" />
+      {/* Top Translucent Tactical HUD */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 px-2.5 pt-2.5"
+        style={{ opacity: settings.hudOpacity }}
+      >
+        {/* Top-Left: Compact Tactical Radar + Zone */}
+        <div className="flex flex-col gap-1">
+          <div className="relative h-16 w-16 overflow-hidden border border-slate-600/50 bg-slate-950/65 backdrop-blur-sm">
             {hud && (
               <>
                 <span
-                  className="absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-cyan-400/70 bg-cyan-400/20"
+                  className="absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-cyan-400/70 bg-cyan-400/15"
                   style={{
                     left: `${50 + (hud.sectorPos.x / ARENA_HALF) * 42}%`,
                     top: `${50 + (hud.sectorPos.z / ARENA_HALF) * 42}%`,
@@ -226,7 +355,7 @@ export function ArenaView({
                 {hud.minimapBlips.map((b, i) => (
                   <span
                     key={i}
-                    className={`absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                    className={`absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${
                       b.isPlayer
                         ? "bg-white ring-2 ring-cyan-400"
                         : b.team === "alpha"
@@ -242,356 +371,328 @@ export function ArenaView({
               </>
             )}
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-1 text-center text-xs font-bold text-cyan-300">
-            {hud?.inEnergyZone ? "ZONE SECURED" : hud?.activeSectorName || "Center Core"}
-          </div>
+          <span className="bg-slate-950/70 px-1.5 py-0.5 text-center text-[9px] font-bold uppercase tracking-wider text-cyan-300">
+            {hud?.inEnergyZone ? "ZONE HELD" : hud?.activeSectorName || "CORE"}
+          </span>
         </div>
 
-        {/* Center Match Scoreboard + Timer */}
+        {/* Top-Center: Scoreboard + Timer */}
         <div className="flex flex-col items-center gap-1">
-          <div className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/85 px-3 py-1.5 backdrop-blur-md">
-            <span className="text-xs font-black text-cyan-400">ALPHA {hud?.alphaScore ?? 0}</span>
-            <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs font-black text-white">
+          <div className="chamfer-sm flex items-center gap-2 border border-slate-600/50 bg-slate-950/75 px-3 py-1 backdrop-blur-sm">
+            <span className="font-mono text-xs font-black text-cyan-400">
+              A {hud?.alphaScore ?? 0}
+            </span>
+            <span className="bg-slate-800/90 px-2 py-0.5 font-mono text-xs font-black text-white">
               {formatTime(hud?.remainingSec ?? (mode === "blitz" ? 180 : 300))}
             </span>
-            <span className="text-xs font-black text-amber-400">{hud?.omegaScore ?? 0} OMEGA</span>
+            <span className="font-mono text-xs font-black text-amber-400">
+              {hud?.omegaScore ?? 0} O
+            </span>
           </div>
-          <div className="flex items-center gap-2 whitespace-nowrap text-xs font-semibold text-slate-300">
+          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-300/90">
             <span>{activeRoom}</span>
             <span>·</span>
             <span>
-              K {hud?.kills ?? 0} / D {hud?.deaths ?? 0}
+              {hud?.kills ?? 0}K / {hud?.deaths ?? 0}D
             </span>
+            {hud?.sprinting && <span className="text-amber-300">SPRINT</span>}
           </div>
-          {settings.performanceMode && (
-            <span className="rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-xs font-bold text-cyan-200">
-              60 FPS Perf
-            </span>
-          )}
         </div>
 
-        {/* Top-Right Controls & Kill Feed */}
-        <div className="pointer-events-auto flex flex-col items-end gap-2">
-          <div className="flex items-center gap-1.5">
+        {/* Top-Right: 1-Tap Mute Toggle + Pause + Settings + Compact Killfeed */}
+        <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              aria-label={muted ? "Unmute sound" : "Mute sound"}
-              onClick={() => {
-                const nextEnabled = muted;
-                sfx.setEnabled(nextEnabled);
-                onSettingsChange({ ...settings, sfxEnabled: nextEnabled });
-                if (nextEnabled) sfx.playUiClick();
-              }}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-950/85 text-slate-200 hover:bg-slate-800"
+              onClick={handleToggleMute}
+              data-testid="arena-mute-btn"
+              aria-label={muted ? "Unmute audio (M)" : "Mute audio (M)"}
+              title={muted ? "Unmute (M)" : "Mute (M)"}
+              className="inline-flex h-9 w-9 items-center justify-center border border-slate-600/60 bg-slate-950/75 text-slate-200 backdrop-blur-sm hover:border-cyan-400"
             >
-              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4 text-cyan-300" />}
             </button>
             <button
               type="button"
-              aria-label="Pause match"
               onClick={() => engineRef.current?.setPaused(!hud?.paused)}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-950/85 text-slate-200 hover:bg-slate-800"
+              aria-label="Pause match"
+              className="inline-flex h-9 w-9 items-center justify-center border border-slate-600/60 bg-slate-950/75 text-slate-200 backdrop-blur-sm hover:border-amber-400"
             >
               <Pause className="h-4 w-4" />
             </button>
-          </div>
-          <button
-            type="button"
-            aria-label="HUD and performance settings"
-            onClick={() => {
-              engineRef.current?.setPaused(true);
-              setSettingsOpen(true);
-            }}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-950/85 text-slate-200 hover:bg-slate-800"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-
-          {/* Floating Kill Feed */}
-          <div className="hidden flex-col items-end gap-1 sm:flex">
-            {(hud?.killFeed ?? []).map((item) => (
-              <div
-                key={item.id}
-                className="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-xs font-semibold"
-              >
-                <span className={item.killerTeam === "alpha" ? "text-cyan-300" : "text-orange-400"}>
-                  {item.killer}
-                </span>{" "}
-                <span className="text-slate-400">[{item.weapon}]</span>{" "}
-                <span className="text-slate-200">{item.victim}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Killstreak & Multi-Kill Announcer Banner (non-blocking at 390x844) */}
-      {hud?.announcer && (
-        <div
-          role="status"
-          data-testid="arena-streak-banner"
-          className="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center px-4"
-        >
-          <div
-            className={`rounded-2xl border px-4 py-2 text-center shadow-xl backdrop-blur-md ${
-              hud.announcer.accent === "rose"
-                ? "border-rose-400/70 bg-rose-950/90 text-rose-200"
-                : hud.announcer.accent === "amber"
-                  ? "border-amber-400/70 bg-amber-950/90 text-amber-200"
-                  : "border-cyan-400/70 bg-cyan-950/90 text-cyan-200"
-            }`}
-          >
-            <p className="text-sm font-black tracking-[0.16em] uppercase">{hud.announcer.headline}</p>
-            <p className="text-[11px] font-semibold opacity-90">{hud.announcer.subtitle}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Transient Overcharge / Utility Banner */}
-      {hud?.bannerText && !hud?.announcer && (
-        <div className="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center px-4">
-          <div className="rounded-xl border border-amber-400/50 bg-slate-950/90 px-4 py-2 text-center text-xs font-black tracking-wide text-amber-300 shadow-lg">
-            {hud.bannerText}
-          </div>
-        </div>
-      )}
-
-      {/* Right-Side Touch Look Pad (Mobile/Tablet) */}
-      <div
-        onTouchStart={handleLookStart}
-        onTouchMove={handleLookMove}
-        onTouchEnd={handleLookEnd}
-        className={`absolute top-24 bottom-44 z-20 w-1/2 lg:hidden ${settings.handedness === "left" ? "left-0" : "right-0"}`}
-        aria-label="Touch aim area"
-      />
-
-      {/* Killstreak Buttons (Right Edge) */}
-      <div className="pointer-events-auto absolute right-3 top-32 z-30 flex flex-col gap-2">
-        <button
-          type="button"
-          onClick={() => engineRef.current?.triggerKillstreak(3)}
-          disabled={!hud?.uavReady}
-          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition ${
-            hud?.uavReady
-              ? "border-cyan-400 bg-cyan-500/25 text-cyan-200 animate-pulse"
-              : "border-slate-800 bg-slate-950/75 text-slate-400"
-          }`}
-        >
-          <Radar className="h-4 w-4" />
-          <span>3 · UAV</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => engineRef.current?.triggerKillstreak(5)}
-          disabled={!hud?.overdriveReady}
-          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition ${
-            hud?.overdriveReady
-              ? "border-amber-400 bg-amber-500/25 text-amber-200 animate-pulse"
-              : "border-slate-800 bg-slate-950/75 text-slate-400"
-          }`}
-        >
-          <Zap className="h-4 w-4" />
-          <span>5 · DRIVE</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => engineRef.current?.triggerKillstreak(7)}
-          disabled={!hud?.orbitalReady}
-          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition ${
-            hud?.orbitalReady
-              ? "border-rose-400 bg-rose-500/25 text-rose-200 animate-pulse"
-              : "border-slate-800 bg-slate-950/75 text-slate-400"
-          }`}
-        >
-          <Flame className="h-4 w-4" />
-          <span>7 · PULSE</span>
-        </button>
-      </div>
-
-      {/* Mobile Dual-Stick Controls + Action Cluster (<1024px) */}
-      <div
-        className={`pointer-events-none absolute inset-x-0 bottom-44 z-30 flex items-end justify-between px-4 lg:hidden ${
-          settings.handedness === "left" ? "flex-row-reverse" : ""
-        }`}
-        style={{ opacity: settings.hudOpacity }}
-        data-handedness={settings.handedness}
-      >
-        {/* Left Virtual Joystick */}
-        <div
-          onTouchStart={handleJoyStart}
-          onTouchMove={handleJoyMove}
-          onTouchEnd={handleJoyEnd}
-          aria-label="Movement joystick"
-          className="pointer-events-auto relative flex items-center justify-center rounded-full border-2 border-cyan-500/40 bg-slate-950/60 backdrop-blur-sm"
-          style={{ width: TOUCH_SCALE_PX[settings.touchScale].joystick, height: TOUCH_SCALE_PX[settings.touchScale].joystick, minWidth: 44, minHeight: 44 }}
-        >
-          <div
-            className="rounded-full bg-cyan-400/80 shadow-lg"
-            style={{
-              width: TOUCH_SCALE_PX[settings.touchScale].knob,
-              height: TOUCH_SCALE_PX[settings.touchScale].knob,
-              transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
-            }}
-          />
-        </div>
-
-        {/* Right Action Buttons */}
-        <div className="pointer-events-auto flex flex-col items-end gap-2">
-          <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => engineRef.current?.toggleAutoFire()}
-              className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold ${
-                hud?.autoFire
-                  ? "border-amber-400 bg-amber-500/25 text-amber-200"
-                  : "border-slate-700 bg-slate-950/80 text-slate-300"
-              }`}
+              onClick={() => setSettingsOpen(true)}
+              aria-label="HUD settings"
+              className="inline-flex h-9 w-9 items-center justify-center border border-slate-600/60 bg-slate-950/75 text-slate-200 backdrop-blur-sm hover:border-slate-400"
             >
-              {hud?.autoFire ? "AUTO: ON" : "AUTO: OFF"}
-            </button>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.triggerReload()}
-              className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-950/80 px-3 text-xs font-bold text-slate-200"
-              style={{ minHeight: TOUCH_SCALE_PX[settings.touchScale].action, minWidth: 44 }}
-            >
-              <RefreshCw className="h-4 w-4" />
+              <Settings className="h-4 w-4" />
             </button>
           </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => engineRef.current?.triggerJump()}
-              className="rounded-xl border border-cyan-500/40 bg-slate-950/80 px-3 text-xs font-extrabold text-cyan-200"
-              style={{ minHeight: TOUCH_SCALE_PX[settings.touchScale].action, minWidth: 56 }}
-            >
-              JUMP
-            </button>
-            <button
-              type="button"
-              onTouchStart={() => engineRef.current?.setTouchFire(true)}
-              onTouchEnd={() => engineRef.current?.setTouchFire(false)}
-              onClick={() => engineRef.current?.setTouchFire(true)}
-              className="inline-flex items-center justify-center gap-1 rounded-2xl bg-amber-400 px-4 text-xs font-black text-slate-950 shadow-lg shadow-amber-500/30"
-              style={{ minHeight: TOUCH_SCALE_PX[settings.touchScale].fire, minWidth: 72 }}
-            >
-              <Crosshair className="h-4 w-4" />
-              FIRE
-            </button>
-          </div>
-        </div>
-      </div>
 
-      {/* Bottom HUD: Health/Shield + Weapon Switcher + Ammo */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 bg-gradient-to-t from-slate-950/95 via-slate-950/65 to-transparent p-3 sm:flex-row sm:items-end sm:justify-between">
-        {/* Vitals */}
-        <div className="flex w-full max-w-[230px] flex-col gap-1.5">
-          <div className="flex items-center justify-between text-xs font-bold">
-            <span className="flex items-center gap-1 text-cyan-300">
-              <Shield className="h-3.5 w-3.5" /> SHD {hud?.shield ?? 50}
-            </span>
-            <span className="text-white">HP {hud?.hp ?? 100}</span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-800">
-            <div
-              className="h-full bg-cyan-400 transition-all"
-              style={{ width: `${((hud?.shield ?? 50) / (hud?.maxShield ?? 50)) * 100}%` }}
-            />
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-800">
-            <div
-              className="h-full bg-emerald-400 transition-all"
-              style={{ width: `${((hud?.hp ?? 100) / (hud?.maxHp ?? 100)) * 100}%` }}
-            />
-          </div>
-        </div>
-
-        {/* 4-Slot Weapon Switcher */}
-        <div className="pointer-events-auto grid grid-cols-4 gap-1.5">
-          {WEAPON_LIST.map((w) => {
-            const active = (hud?.weaponId ?? initialWeapon) === w.id;
-            return (
-              <button
-                key={w.id}
-                type="button"
-                data-weapon={w.id}
-                aria-pressed={active}
-                onClick={() => engineRef.current?.selectWeapon(w.id)}
-                className={`min-h-[44px] rounded-xl border px-2 py-1.5 text-center text-xs font-extrabold transition ${
-                  active
-                    ? "border-cyan-400 bg-cyan-500/25 text-white"
-                    : "border-slate-800 bg-slate-950/80 text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <span className="block truncate">{w.shortName}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Active Weapon & Ammo */}
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/85 px-3 py-2 sm:min-w-[180px]">
-          <div className="min-w-0">
-            <p data-testid="active-weapon-name" className="truncate text-xs font-extrabold text-cyan-300">
-              {activeWeapon.shortName}
-            </p>
-            {hud?.reloading ? (
-              <div className="mt-1 h-1.5 w-20 overflow-hidden rounded-full bg-slate-800">
+          {/* Compact Translucent 3-Line Killfeed */}
+          {hud && hud.killFeed.length > 0 && (
+            <div className="pointer-events-none flex flex-col items-end gap-0.5">
+              {hud.killFeed.slice(0, 3).map((kf) => (
                 <div
-                  className="h-full bg-amber-400"
-                  style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }}
+                  key={kf.id}
+                  className="bg-slate-950/70 px-2 py-0.5 text-[10px] font-semibold backdrop-blur-sm"
+                >
+                  <span className={kf.killerTeam === "alpha" ? "text-cyan-300" : "text-amber-400"}>
+                    {kf.killer}
+                  </span>
+                  <span className="mx-1 text-slate-400">[{kf.weapon}]</span>
+                  <span className="text-slate-200">{kf.victim}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Killstreak / Multi-Kill Announcer Banner */}
+      {(hud?.announcer || hud?.bannerText) && (
+        <div className="pointer-events-none absolute inset-x-0 top-20 z-20 flex justify-center px-4">
+          <div className="chamfer-sm border border-amber-400/60 bg-slate-950/85 px-4 py-1.5 text-center backdrop-blur-md">
+            <p className="tac-display text-sm font-black uppercase tracking-[0.2em] text-amber-300">
+              {hud.announcer ? hud.announcer.headline : hud.bannerText}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Respawn Overlay */}
+      {hud && !hud.alive && !hud.matchEnded && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-rose-950/35">
+          <div className="chamfer-md border border-rose-400/50 bg-slate-950/90 px-6 py-4 text-center">
+            <p className="tac-display text-lg font-black uppercase tracking-widest text-rose-400">
+              Eliminated
+            </p>
+            <p className="mt-1 font-mono text-xs text-slate-300">
+              Redeploying in {hud.respawnSec}s...
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Translucent Combat HUD + Independent Multi-Touch Controls */}
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-48"
+        style={{ opacity: settings.hudOpacity }}
+      >
+        {/* Left/Right Thumbstick (anchored cleanly inside 390px viewport) */}
+        <div
+          className={`pointer-events-auto absolute bottom-5 ${isLeftHanded ? "right-3" : "left-3"}`}
+        >
+          <div
+            onPointerDown={handleMoveDown}
+            onPointerMove={handleMoveMove}
+            onPointerUp={handleMoveUp}
+            onPointerCancel={handleMoveUp}
+            data-testid="arena-move-stick"
+            style={{ width: scalePx.joystick, height: scalePx.joystick }}
+            className="arena-touch-surface relative flex items-center justify-center rounded-full border-2 border-slate-400/45 bg-slate-950/50 backdrop-blur-sm"
+          >
+            <span className="pointer-events-none text-[9px] font-bold uppercase tracking-widest text-slate-300/80">
+              {joyKnob.sprinting ? "SPRINT" : "MOVE"}
+            </span>
+            <div
+              className={`pointer-events-none absolute h-11 w-11 rounded-full border-2 transition-colors ${
+                joyKnob.sprinting
+                  ? "border-amber-300 bg-amber-400/45"
+                  : "border-cyan-300/85 bg-cyan-400/35"
+              }`}
+              style={{
+                transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Center-Bottom: Compact HP/Shield + SVG Ammo Arc + Quick Weapon Strip */}
+        <div className="pointer-events-auto absolute bottom-2 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1">
+          {(hud?.uavReady || hud?.overdriveReady || hud?.orbitalReady) && (
+            <div className="flex items-center gap-1">
+              {hud.uavReady && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.triggerKillstreak(3)}
+                  className="chamfer-sm inline-flex items-center gap-1 border border-cyan-400/70 bg-cyan-500/20 px-2 py-0.5 text-[9px] font-black uppercase text-cyan-200"
+                >
+                  <Radar className="h-3 w-3" />
+                  UAV
+                </button>
+              )}
+              {hud.overdriveReady && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.triggerKillstreak(5)}
+                  className="chamfer-sm inline-flex items-center gap-1 border border-amber-400/70 bg-amber-500/20 px-2 py-0.5 text-[9px] font-black uppercase text-amber-200"
+                >
+                  <Zap className="h-3 w-3" />
+                  OVR
+                </button>
+              )}
+              {hud.orbitalReady && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.triggerKillstreak(7)}
+                  className="chamfer-sm inline-flex items-center gap-1 border border-rose-400/70 bg-rose-500/25 px-2 py-0.5 text-[9px] font-black uppercase text-rose-200"
+                >
+                  <Flame className="h-3 w-3" />
+                  ORB
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Compact HP / Shield + SVG Radial Ammo Arc */}
+          <div className="flex items-center gap-2 border border-slate-700/50 bg-slate-950/75 px-2 py-1 backdrop-blur-sm">
+            <div className="w-20 space-y-1">
+              <div className="flex items-center justify-between font-mono text-[9px] font-bold">
+                <span className="inline-flex items-center gap-0.5 text-cyan-300">
+                  <Shield className="h-2.5 w-2.5" />
+                  {hud?.shield ?? 50}
+                </span>
+                <span className="text-emerald-300">{hud?.hp ?? 100}</span>
+              </div>
+              <div className="h-1 w-full bg-slate-800">
+                <div
+                  className="h-full bg-cyan-400 transition-all"
+                  style={{ width: `${((hud?.shield ?? 50) / (hud?.maxShield ?? 50)) * 100}%` }}
                 />
               </div>
-            ) : (
-              <p className="text-xs text-slate-400">Streak: {hud?.streak ?? 0}</p>
-            )}
-          </div>
-          <p className="font-mono text-lg font-black text-white">
-            {hud?.ammo ?? activeWeapon.magSize}
-            <span className="text-xs text-slate-400">/{hud?.magSize ?? activeWeapon.magSize}</span>
-          </p>
-        </div>
-      </div>
+              <div className="h-1.5 w-full bg-slate-800">
+                <div
+                  className="h-full bg-emerald-400 transition-all"
+                  style={{ width: `${((hud?.hp ?? 100) / (hud?.maxHp ?? 100)) * 100}%` }}
+                />
+              </div>
+            </div>
 
-      {/* Respawn Overlay with Instant Loadout Swap */}
-      {hud && !hud.alive && !hud.matchEnded && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-slate-900/95 p-5 text-center">
-            <p className="text-xs font-bold tracking-[0.2em] text-rose-400 uppercase">Eliminated</p>
-            <h2 className="mt-1 text-2xl font-black text-white">Respawning in {hud.respawnSec}s</h2>
-            <p className="mt-1 text-xs text-slate-400">Swap your weapon before redeploying:</p>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {WEAPON_LIST.map((w) => (
+            <div className="relative flex h-11 w-11 items-center justify-center">
+              <svg className="h-11 w-11 -rotate-90" viewBox="0 0 52 52" aria-hidden="true">
+                <circle
+                  cx="26"
+                  cy="26"
+                  r={arcRadius}
+                  fill="none"
+                  stroke="rgba(51,65,85,0.65)"
+                  strokeWidth="3.5"
+                />
+                <circle
+                  cx="26"
+                  cy="26"
+                  r={arcRadius}
+                  fill="none"
+                  stroke={hud?.reloading ? "#fbbf24" : "#38bdf8"}
+                  strokeWidth="3.5"
+                  strokeDasharray={arcCircumference}
+                  strokeDashoffset={arcDashOffset}
+                  strokeLinecap="round"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center font-mono leading-none">
+                <span className="text-[11px] font-black text-white">
+                  {hud?.reloading ? "RLD" : (hud?.ammo ?? weaponCfg.magSize)}
+                </span>
+                <span className="text-[7px] text-slate-400">/{hud?.magSize ?? weaponCfg.magSize}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Ultra-Compact 1-2-3-4 Weapon Pills */}
+          <div className="flex items-center gap-1">
+            {WEAPON_LIST.map((w) => {
+              const active = (hud?.weaponId ?? initialWeapon) === w.id;
+              return (
                 <button
                   key={w.id}
                   type="button"
                   onClick={() => engineRef.current?.selectWeapon(w.id)}
-                  className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-extrabold ${
-                    hud.weaponId === w.id
-                      ? "border-cyan-400 bg-cyan-500/20 text-white"
-                      : "border-slate-700 bg-slate-950 text-slate-300"
+                  className={`px-1.5 py-0.5 font-mono text-[9px] font-black uppercase transition ${
+                    active
+                      ? "border border-amber-400/80 bg-amber-400/20 text-amber-200"
+                      : "border border-slate-700/60 bg-slate-950/70 text-slate-400"
                   }`}
                 >
-                  {w.shortName}
+                  {w.key}
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
         </div>
-      )}
 
-      {/* Pause Menu Overlay */}
+        {/* Right/Left Combat Action Cluster: ADS, Reload, Jump, and Hold-to-Fire */}
+        <div
+          className={`pointer-events-auto absolute bottom-5 flex flex-col gap-2 ${isLeftHanded ? "left-3 items-start" : "right-3 items-end"}`}
+        >
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onPointerDown={handleAdsDown}
+              onPointerUp={handleAdsUp}
+              onPointerCancel={handleAdsUp}
+              data-testid="arena-ads-btn"
+              className={`arena-touch-surface inline-flex h-10 w-10 items-center justify-center rounded-full border text-[10px] font-black uppercase backdrop-blur-sm ${
+                hud?.ads
+                  ? "border-amber-300 bg-amber-400/35 text-amber-100"
+                  : "border-slate-500/60 bg-slate-950/70 text-slate-200"
+              }`}
+            >
+              ADS
+            </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.triggerReload()}
+              aria-label="Reload weapon"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-500/60 bg-slate-950/70 text-slate-200 backdrop-blur-sm"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => engineRef.current?.triggerJump()}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-500/60 bg-slate-950/70 text-[9px] font-black uppercase text-slate-200 backdrop-blur-sm"
+            >
+              JMP
+            </button>
+            <button
+              type="button"
+              onPointerDown={handleFireDown}
+              onPointerUp={handleFireUp}
+              onPointerCancel={handleFireUp}
+              data-testid="arena-fire-btn"
+              style={{ width: scalePx.fire, height: scalePx.fire }}
+              className={`arena-touch-surface inline-flex items-center justify-center rounded-full border-2 text-xs font-black uppercase tracking-wider shadow-lg transition-transform ${
+                firingUi
+                  ? "scale-95 border-amber-200 bg-rose-500/95 text-white"
+                  : "border-rose-400/85 bg-rose-600/80 text-white"
+              }`}
+            >
+              <Crosshair className="h-6 w-6" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Pause Modal */}
       {hud?.paused && !matchSummary && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-6 text-center">
-            <h2 className="text-xl font-black text-white">Match Paused</h2>
-            <p className="text-xs text-slate-400">
-              Desktop: WASD Move · Click Aim/Fire · R Reload · 1-4 Weapons · E/F/G Streaks
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-md">
+          <div className="tac-panel chamfer-lg w-full max-w-xs space-y-2.5 border p-5 text-center">
+            <h2 className="tac-display text-xl font-black uppercase tracking-widest text-white">
+              Match Paused
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              WASD Strafe · Shift Sprint · Q/RMB ADS · R Reload · M Mute
             </p>
             <button
               type="button"
               onClick={() => engineRef.current?.setPaused(false)}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 px-4 text-sm font-black text-slate-950"
+              className="chamfer-sm inline-flex min-h-[44px] w-full items-center justify-center gap-2 bg-amber-400 px-4 text-xs font-black uppercase tracking-widest text-slate-950"
             >
               <Play className="h-4 w-4 fill-current" />
               Resume Match
@@ -599,14 +700,14 @@ export function ArenaView({
             <button
               type="button"
               onClick={() => engineRef.current?.endMatchEarly()}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 text-sm font-bold text-amber-200"
+              className="chamfer-sm inline-flex min-h-[44px] w-full items-center justify-center gap-2 border border-cyan-400/40 bg-cyan-500/10 px-4 text-xs font-bold uppercase tracking-wider text-cyan-200"
             >
               Finish &amp; View MVP Card
             </button>
             <button
               type="button"
               onClick={onExit}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 text-sm font-bold text-slate-200"
+              className="chamfer-sm inline-flex min-h-[44px] w-full items-center justify-center gap-2 border border-slate-700 bg-slate-800 px-4 text-xs font-bold uppercase tracking-wider text-slate-200"
             >
               <LogOut className="h-4 w-4" />
               Return to Lobby

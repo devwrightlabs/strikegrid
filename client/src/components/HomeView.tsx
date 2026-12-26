@@ -3,11 +3,9 @@ import {
   Copy,
   Crosshair,
   Flame,
-  Layers,
   Play,
-  Radar,
+  Settings,
   Shield,
-  Sparkles,
   Timer,
   Trophy,
   Users,
@@ -35,9 +33,10 @@ import {
   isValidSquadCode,
   normalizeSquadCode,
 } from "../lib/squadCode";
-import { ArmoryRangePanel } from "./ArmoryRangePanel";
+import { CodStoreSection } from "./CodStoreSection";
 import { DailyChallengesPanel } from "./DailyChallengesPanel";
 import { StrikeGridLogo } from "./Logo";
+import { WeaponTurntable3D } from "./WeaponTurntable3D";
 
 interface HomeViewProps {
   currentPath: string;
@@ -87,6 +86,7 @@ export function HomeView({
   const [joinInput, setJoinInput] = useState(roomCode);
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
   const [checkoutItemId, setCheckoutItemId] = useState<string | null>(null);
+  const [opsTab, setOpsTab] = useState<"challenges" | "ranked">("challenges");
 
   useEffect(() => {
     setJoinInput(roomCode);
@@ -120,532 +120,394 @@ export function HomeView({
     };
   }, []);
 
-  // Re-run scrollIntoView after async leaderboard & shop catalog finish rendering so
-  // direct navigation to /armory or /leaderboard lands cleanly on the section heading.
+  // Preserve Wave 3 direct route scrolling to #armory / #leaderboard after async settle
   useEffect(() => {
     const targetId =
-      currentPath === "/armory"
-        ? "armory"
-        : currentPath === "/leaderboard"
-          ? "leaderboard"
+      currentPath === "/leaderboard"
+        ? "leaderboard"
+        : currentPath === "/armory"
+          ? "armory"
           : null;
     if (!targetId) return;
+    if (targetId === "leaderboard") setOpsTab("ranked");
 
-    let raf1 = 0;
-    let raf2 = 0;
-    const align = () => {
+    const scrollTarget = () => {
       const el = document.getElementById(targetId);
-      if (el) {
-        el.scrollIntoView({ behavior: "instant" as ScrollBehavior, block: "start" });
-      }
+      if (el) el.scrollIntoView({ behavior: "auto", block: "start" });
     };
 
-    raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(align);
+    const raf1 = requestAnimationFrame(() => {
+      scrollTarget();
+      requestAnimationFrame(scrollTarget);
     });
-
+    const timer = window.setTimeout(scrollTarget, 120);
     return () => {
       cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
     };
-  }, [currentPath, leaderboardSettled, catalogSettled]);
+  }, [currentPath, catalogSettled, leaderboardSettled]);
 
-  const normalizedCode = normalizeSquadCode(joinInput);
-  const codeValid = isValidSquadCode(normalizedCode);
-  const activeCode = codeValid ? normalizedCode : roomCode || generateSquadCode();
+  const activeWeaponCfg = WEAPONS[selectedWeapon];
 
-  const copyInviteLink = async () => {
-    const code = codeValid ? normalizedCode : generateSquadCode();
-    setJoinInput(code);
-    onRoomCodeChange(code);
-    const shareUrl = buildSquadInviteUrl(window.location.origin, code);
-    sfx.playUiClick();
-    onChallengeEvent("squad_share");
+  const handleCopyInvite = async () => {
+    const url = buildSquadInviteUrl(window.location.origin, roomCode);
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      await navigator.clipboard.writeText(url);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 1800);
     } catch {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 1800);
     }
   };
 
-  const handleCheckout = async (itemId: string) => {
-    setCheckoutItemId(itemId);
-    setCheckoutNotice(null);
-    sfx.playUiClick();
-    try {
-      const res = await requestShopCheckout(itemId);
-      if (res.ok) {
-        setCheckoutNotice("Quote locked via PegPay. Ready for non-custodial Pi confirmation.");
-      } else {
-        setCheckoutNotice(
-          String(
-            res.data?.message ||
-              "Live Pi checkout is standing by. All 4v4 gameplay modes remain free to play."
-          )
-        );
-      }
-    } catch {
-      setCheckoutNotice("Unable to reach checkout rail right now. All 4v4 modes remain playable.");
-    } finally {
-      setCheckoutItemId(null);
+  const handleApplyJoinCode = () => {
+    const norm = normalizeSquadCode(joinInput);
+    if (isValidSquadCode(norm)) {
+      onRoomCodeChange(norm);
     }
+  };
+
+  const handleToggleSfx = () => {
+    const next = { ...settings, sfxEnabled: !settings.sfxEnabled };
+    sfx.setEnabled(next.sfxEnabled);
+    onSettingsChange(next);
+  };
+
+  const handleCheckout = async (checkoutId: string, displayName: string) => {
+    setCheckoutItemId(checkoutId);
+    setCheckoutNotice(null);
+    const res = await requestShopCheckout(checkoutId);
+    setCheckoutItemId(null);
+    if (!res.ok) {
+      setCheckoutNotice(
+        `${displayName}: ${(typeof res.data?.message === "string" && res.data.message) || "PegPay checkout rail is currently offline (503 BILLING_RAIL_UNAVAILABLE). No Pi was charged."}`
+      );
+      return;
+    }
+    setCheckoutNotice(`${displayName}: Checkout rail ready (${typeof res.data?.pricePi === "string" ? res.data.pricePi : ""} Pi).`);
   };
 
   return (
-    <div className="sg-grid-bg min-h-screen w-full overflow-x-hidden text-slate-100">
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:inline-flex focus:min-h-[44px] focus:items-center focus:rounded-xl focus:bg-cyan-400 focus:px-4 focus:text-sm focus:font-black focus:text-slate-950"
-      >
-        Skip to content
-      </a>
-      {/* Top Navigation Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <StrikeGridLogo size={36} />
-            <div className="min-w-0">
-              <p className="truncate text-base font-black tracking-tight text-white">StrikeGrid</p>
-              <p className="truncate text-xs font-medium text-cyan-400">3D 4v4 WebGL2 Arena</p>
+    <div className="tac-bg min-h-screen text-slate-100">
+      {/* Military-Minimalist Top Navigation Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#090c11]/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
+          <button
+            type="button"
+            onClick={() => onNavigate("/")}
+            className="flex items-center gap-2 text-left"
+          >
+            <StrikeGridLogo size={32} />
+            <div>
+              <span className="tac-display block text-base font-black uppercase leading-none tracking-widest text-white">
+                STRIKEGRID
+              </span>
+              <span className="block text-[9px] font-bold uppercase tracking-[0.22em] text-amber-400">
+                4V4 TACTICAL OPS
+              </span>
             </div>
-          </div>
+          </button>
 
-          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+          <nav className="hidden items-center gap-1 sm:flex" aria-label="Main navigation">
             {[
-              ["/arena", "Arena"],
-              ["/leaderboard", "Leaderboard"],
-              ["/armory", "Armory"],
-            ].map(([path, label]) => (
-              <a
-                key={path}
-                href={path}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate(path);
-                }}
-                className="inline-flex min-h-[44px] items-center px-3 text-sm font-bold text-slate-200 hover:text-cyan-200"
+              { path: "/", label: "Lobby" },
+              { path: "/armory", label: "Store" },
+              { path: "/leaderboard", label: "Ranked" },
+            ].map((nav) => (
+              <button
+                key={nav.path}
+                type="button"
+                onClick={() => onNavigate(nav.path)}
+                className={`chamfer-sm px-3 py-1.5 text-xs font-black uppercase tracking-wider transition ${
+                  currentPath === nav.path
+                    ? "bg-amber-400/15 text-amber-300 border border-amber-400/40"
+                    : "text-slate-400 hover:text-white"
+                }`}
               >
-                {label}
-              </a>
+                {nav.label}
+              </button>
             ))}
           </nav>
-          <div className="flex items-center gap-2">
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleToggleSfx}
+              aria-label={settings.sfxEnabled ? "Mute audio" : "Unmute audio"}
+              className="inline-flex h-9 w-9 items-center justify-center border border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-600 hover:text-white"
+            >
+              {settings.sfxEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4 text-rose-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Open HUD settings"
+              className="inline-flex h-9 w-9 items-center justify-center border border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-600 hover:text-white"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
             {user ? (
-              <div className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 text-xs font-bold text-cyan-200">
-                <Shield className="h-4 w-4 text-cyan-400" />
-                <span>@{user.username}</span>
-              </div>
+              <span className="chamfer-sm border border-cyan-400/40 bg-cyan-500/10 px-2.5 py-1.5 font-mono text-[11px] font-bold text-cyan-200">
+                @{user.username}
+              </span>
             ) : (
               <button
                 type="button"
-                onClick={onSignIn}
                 disabled={authLoading}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:bg-amber-300 disabled:opacity-60 sm:text-sm"
+                onClick={onSignIn}
+                className="chamfer-sm inline-flex min-h-[36px] items-center gap-1.5 bg-amber-400 px-3 text-[11px] font-black uppercase tracking-wider text-slate-950 hover:bg-amber-300 disabled:opacity-60"
               >
-                <Shield className="h-4 w-4" />
-                {authLoading ? "Connecting…" : "Sign in with Pi"}
+                <Shield className="h-3.5 w-3.5" />
+                {authLoading ? "Signing in..." : "Sign in with Pi"}
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <nav aria-label="Primary" className="mx-auto flex max-w-6xl items-center gap-1 px-4 pt-2 md:hidden">
-        {[
-          ["/arena", "Arena"],
-          ["/leaderboard", "Leaderboard"],
-          ["/armory", "Armory"],
-        ].map(([path, label]) => (
-          <a
-            key={path}
-            href={path}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate(path);
-            }}
-            className="inline-flex min-h-[44px] items-center px-3 text-sm font-bold text-slate-200"
-          >
-            {label}
-          </a>
-        ))}
-      </nav>
-
-      <main id="main-content" className="mx-auto max-w-6xl space-y-10 px-4 py-6 sm:py-10">
+      <main className="mx-auto max-w-5xl space-y-6 px-3 py-4 pb-12 sm:px-5">
         {authError && (
-          <div
-            role="alert"
-            className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs font-medium text-amber-200"
-          >
+          <div className="chamfer-sm border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             {authError}
           </div>
         )}
 
-        {/* Hero Section */}
-        <section className="grid gap-6 lg:grid-cols-12 lg:items-center">
-          <div className="space-y-5 lg:col-span-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-3 py-1 text-xs font-bold text-cyan-300">
-              <Zap className="h-3.5 w-3.5" />
-              Instant 60 FPS WebGL2 · Pi Browser Ready
+        {/* AAA Brushed-Metal Lobby Stage with Live 3D Rotating Weapon Showcase */}
+        <section className="tac-panel chamfer-lg relative overflow-hidden border border-slate-700/70">
+          {/* Live 3D Weapon Showcase Backdrop */}
+          <div className="relative h-56 w-full bg-gradient-to-b from-[#0e1420] via-[#0b1019] to-[#090c11] sm:h-72">
+            <WeaponTurntable3D
+              modelKind="weapon"
+              weaponId={selectedWeapon}
+              accentHex={activeWeaponCfg.accentHex}
+              interactive={true}
+              autoRotateSpeed={0.48}
+              className="h-full w-full"
+            />
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between px-4 pt-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.26em] text-cyan-400">
+                  WebGL2 PBR Arena · Zero Lag
+                </p>
+                <h1 className="tac-display text-2xl font-black uppercase tracking-wider text-white sm:text-3xl">
+                  {activeWeaponCfg.name}
+                </h1>
+              </div>
+              <span className="chamfer-sm border border-slate-700/80 bg-slate-950/85 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                {activeWeaponCfg.role}
+              </span>
             </div>
-
-            <h1 className="text-3xl font-black leading-tight tracking-tight text-white sm:text-5xl">
-              Drop Into Stylized{" "}
-              <span className="bg-gradient-to-r from-cyan-400 to-amber-400 bg-clip-text text-transparent">
-                4v4 Cyber Arena
-              </span>{" "}
-              Combat.
-            </h1>
-
-            <p className="max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
-              Built natively for Pi Browser with dual-stick mobile controls, optional Auto-Fire Assist,
-              4 swappable weapon loadouts, Jump Pads, shifting Energy Zones, Killstreaks, and smart AI
-              bots so every lobby launches into instant 4v4 action.
-            </p>
-
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <button
-                type="button"
-                onClick={() => onDeploy("standard", activeCode)}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-cyan-400 px-6 py-3 text-sm font-black text-slate-950 shadow-lg shadow-cyan-500/25 transition hover:bg-cyan-300"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                Deploy into 4v4 Arena
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onDeploy("blitz", activeCode)}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-5 py-3 text-sm font-extrabold text-amber-200 transition hover:bg-amber-500/25"
-              >
-                <Timer className="h-4 w-4 text-amber-400" />
-                Daily 3-Min Blitz Challenge
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                data-testid="open-hud-settings"
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900/80 px-4 text-sm font-bold text-cyan-200"
-              >
-                Controls &amp; 60 FPS
-              </button>
-              <button
-                type="button"
-                aria-pressed={settings.sfxEnabled}
-                data-testid="quick-sfx-toggle"
-                onClick={() => {
-                  const nextEnabled = !settings.sfxEnabled;
-                  sfx.setEnabled(nextEnabled);
-                  onSettingsChange({ ...settings, sfxEnabled: nextEnabled });
-                  if (nextEnabled) sfx.playUiClick();
-                }}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-sm font-bold ${
-                  settings.sfxEnabled
-                    ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200"
-                    : "border-slate-700 bg-slate-900/80 text-slate-300"
-                }`}
-              >
-                {settings.sfxEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-                {settings.sfxEnabled ? "SFX On" : "SFX Off"}
-              </button>
+            <div className="pointer-events-none absolute bottom-2 right-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+              Drag 3D Weapon · {activeWeaponCfg.magSize} RDS
             </div>
           </div>
 
-          {/* Right Panel: Loadout & 6-Char Private Squad Code */}
-          <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/85 p-5 shadow-xl lg:col-span-5">
-            <div>
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-bold tracking-[0.16em] text-cyan-400 uppercase">
-                  Primary Loadout
-                </h2>
-                <span className="text-xs text-slate-400">Swap anytime in match</span>
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                {WEAPON_LIST.map((w) => {
-                  const active = selectedWeapon === w.id;
-                  return (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() => {
-                        sfx.playUiClick();
-                        onSelectWeapon(w.id);
-                      }}
-                      className={`min-h-[54px] rounded-xl border p-2.5 text-left transition ${
-                        active
-                          ? "border-cyan-400 bg-cyan-500/15 text-white"
-                          : "border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-extrabold">{w.shortName}</span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs font-bold text-cyan-300">
-                          {w.key}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-slate-400">{w.role}</p>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="mt-3 space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3" data-testid="loadout-stats">
-                <p className="text-xs font-bold text-slate-300">{WEAPONS[selectedWeapon].name}</p>
-                {[
-                  { label: "Damage", value: WEAPONS[selectedWeapon].damage * WEAPONS[selectedWeapon].pellets, max: Math.max(...WEAPON_LIST.map((w) => w.damage * w.pellets)), display: String(WEAPONS[selectedWeapon].damage * WEAPONS[selectedWeapon].pellets) },
-                  { label: "Fire Rate", value: 1000 / WEAPONS[selectedWeapon].fireRateMs, max: Math.max(...WEAPON_LIST.map((w) => 1000 / w.fireRateMs)), display: `${(1000 / WEAPONS[selectedWeapon].fireRateMs).toFixed(1)}/s` },
-                  { label: "Range", value: WEAPONS[selectedWeapon].range, max: Math.max(...WEAPON_LIST.map((w) => w.range)), display: String(WEAPONS[selectedWeapon].range) },
-                ].map((stat) => (
-                  <div key={stat.label}>
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
-                      <span>{stat.label}</span>
-                      <span>{stat.display}</span>
-                    </div>
-                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800" aria-hidden="true">
-                      <div
-                        className="h-full rounded-full bg-cyan-400"
-                        style={{ width: `${Math.max(8, Math.round((stat.value / stat.max) * 100))}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
+          {/* Loadout Quick-Selector + Deploy Controls */}
+          <div className="space-y-3 border-t border-slate-800/90 bg-[#0b0f16]/95 p-3.5 sm:p-4">
+            <div className="grid grid-cols-4 gap-1.5">
+              {WEAPON_LIST.map((w) => {
+                const active = w.id === selectedWeapon;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => onSelectWeapon(w.id)}
+                    className={`chamfer-sm flex min-h-[42px] flex-col items-center justify-center border px-1.5 py-1 text-center transition ${
+                      active
+                        ? "border-amber-400/75 bg-amber-400/15 text-amber-200"
+                        : "border-slate-800 bg-slate-900/80 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                    }`}
+                  >
+                    <span className="tac-display text-[11px] font-black uppercase leading-tight">
+                      {w.shortName}
+                    </span>
+                    <span className="text-[9px] font-mono text-slate-400">{w.damage} DMG</span>
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="border-t border-slate-800 pt-4">
-              <div className="flex items-center justify-between">
-                <h2 className="flex items-center gap-1.5 text-xs font-bold tracking-[0.16em] text-amber-400 uppercase">
-                  <Users className="h-3.5 w-3.5" />
-                  Quick-Join Private Squad
-                </h2>
-                <button
-                  type="button"
-                  data-testid="new-squad-code"
-                  onClick={() => {
-                    const next = generateSquadCode();
-                    sfx.playUiClick();
-                    setJoinInput(next);
-                    onRoomCodeChange(next);
-                    onChallengeEvent("squad_share");
-                  }}
-                  className="inline-flex min-h-[44px] items-center px-2 text-xs font-bold text-cyan-300 hover:text-cyan-200"
-                >
-                  New Code
-                </button>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => onDeploy("standard", roomCode)}
+                data-testid="deploy-standard-btn"
+                className="chamfer-md inline-flex min-h-[48px] items-center justify-center gap-2 bg-amber-400 px-5 text-sm font-black uppercase tracking-widest text-slate-950 shadow-lg shadow-amber-500/20 hover:bg-amber-300"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Deploy to Arena (4v4)
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeploy("blitz", roomCode)}
+                className="chamfer-md inline-flex min-h-[48px] items-center justify-center gap-2 border border-cyan-400/50 bg-cyan-500/10 px-5 text-sm font-black uppercase tracking-widest text-cyan-200 hover:bg-cyan-500/20"
+              >
+                <Timer className="h-4 w-4" />
+                3-Min Blitz Ops
+              </button>
+            </div>
+
+            {/* Compact Private Squad 6-Char Room Code Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-cyan-400" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Squad Code
+                </span>
+                <span className="border border-cyan-400/40 bg-slate-950 px-2 py-0.5 font-mono text-xs font-black tracking-widest text-cyan-300">
+                  {roomCode}
+                </span>
+                {joinedFromLink && (
+                  <span className="text-[10px] font-bold uppercase text-emerald-400">Joined</span>
+                )}
               </div>
-              <div className="mt-2 flex gap-2">
+
+              <div className="flex flex-wrap items-center gap-1.5">
                 <input
                   type="text"
-                  aria-label="Private squad 6-character code"
-                  data-testid="squad-code-input"
                   value={joinInput}
+                  onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
                   maxLength={6}
-                  onChange={(e) => {
-                    const val = normalizeSquadCode(e.target.value);
-                    setJoinInput(val);
-                    onRoomCodeChange(val);
-                  }}
-                  placeholder="SG7K2P"
-                  className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 font-mono text-sm font-black tracking-[0.18em] text-white uppercase placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                  aria-label="Enter 6-character squad code"
+                  placeholder="SG1234"
+                  className="h-8 w-24 border border-slate-700 bg-slate-950 px-2 font-mono text-xs font-bold uppercase tracking-widest text-white focus:border-cyan-400 focus:outline-none"
                 />
                 <button
                   type="button"
-                  onClick={copyInviteLink}
-                  data-testid="copy-squad-invite"
-                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25"
+                  onClick={handleApplyJoinCode}
+                  className="chamfer-sm h-8 border border-slate-700 bg-slate-800 px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-200 hover:border-cyan-400"
                 >
-                  {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-                  {copied ? "Copied!" : "Copy Invite Link"}
+                  Join
                 </button>
-              </div>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span
-                  data-testid="squad-code-status"
-                  className={codeValid ? "font-bold text-emerald-300" : "font-semibold text-amber-300"}
-                >
-                  {codeValid
-                    ? joinedFromLink
-                      ? `Joined Squad ${normalizedCode} via invite link`
-                      : `Ready · 6-char Squad Code ${normalizedCode}`
-                    : "Enter 6 letters/numbers (e.g. SG7K2P)"}
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs text-slate-400">
-                Friends opening your <span className="font-mono text-cyan-300">?squad={activeCode}</span> link in Pi Browser auto-join the same 4v4 squad lobby.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Daily Challenges & Local Mastery Badges */}
-        <DailyChallengesPanel
-          dailyState={dailyState}
-          username={user ? user.username : "GuestPilot"}
-        />
-
-        {/* Arena Mechanics & Killstreaks */}
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
-            <Crosshair className="h-5 w-5 text-cyan-400" />
-            <h3 className="mt-2.5 text-sm font-extrabold text-white">4 Tactical Loadouts</h3>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              VX-47 Assault Rifle, Kestrel SMG, 6-pellet Breacher Shotgun, and scoped Longshot Rail-Sniper.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
-            <Radar className="h-5 w-5 text-amber-400" />
-            <h3 className="mt-2.5 text-sm font-extrabold text-white">3-5-7 Killstreaks</h3>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              3 Kills: UAV Radar Ping · 5 Kills: Speed Overdrive · 7 Kills: Orbital Pulse Airstrike.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
-            <Layers className="h-5 w-5 text-cyan-400" />
-            <h3 className="mt-2.5 text-sm font-extrabold text-white">Jump Pads &amp; Shifting Zones</h3>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Launch onto elevated sightlines, hold the shifting Energy Zone for bonus shield regen, and grab Overcharge Crates.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
-            <Flame className="h-5 w-5 text-amber-400" />
-            <h3 className="mt-2.5 text-sm font-extrabold text-white">Mobile Touch + Auto-Fire</h3>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Dual-stick virtual controls with optional Auto-Fire Assist for Pi Browser mobile, plus full WASD + Mouse on desktop.
-            </p>
-          </div>
-        </section>
-
-        {/* Ranked Pi Leaderboards */}
-        <section id="leaderboard" className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Trophy className="h-5 w-5 text-amber-400" />
-              <h2 className="text-lg font-black text-white">
-                {leaderboardSource === "seeded" ? "Sample / Demo Standings" : "Ranked Pi Leaderboards"}
-              </h2>
-            </div>
-            <span className="rounded-full border border-slate-700 bg-slate-950 px-3 py-1 text-xs font-bold text-cyan-300">
-              {leaderboardSource === "seeded" ? "Sample / Demo Standings" : "Season 1 · Top Operators"}
-            </span>
-          </div>
-          {leaderboardSource === "seeded" && (
-            <p className="mt-2 text-xs font-semibold text-amber-200">
-              Sample rivals — ranked standings begin when live leaderboards open.
-            </p>
-          )}
-
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-slate-800 text-xs text-slate-400 uppercase">
-                  <th className="py-2 pr-1.5">#</th>
-                  <th className="py-2 pr-1.5">Operator</th>
-                  <th className="py-2 pr-1.5">Tier</th>
-                  <th className="py-2 pr-1.5 text-right">K</th>
-                  <th className="py-2 pr-1.5 text-right">W</th>
-                  <th className="py-2 text-right">K/D</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {standings.map((row) => (
-                  <tr key={row.uid} className="hover:bg-slate-800/30">
-                    <td className="py-2.5 pr-2 font-black text-slate-400">{row.rank}</td>
-                    <td className="py-2.5 pr-2 font-bold text-white">{row.username}</td>
-                    <td className="py-2.5 pr-2">
-                      <span
-                        className="inline-flex rounded-md border border-slate-700/80 bg-slate-950 px-2 py-0.5 text-xs font-bold"
-                        style={{ color: row.tierColor }}
-                      >
-                        {row.rankTier}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-2 text-right font-semibold text-slate-200">{row.kills}</td>
-                    <td className="py-2.5 pr-2 text-right font-semibold text-slate-200">{row.wins}</td>
-                    <td className="py-2.5 text-right font-bold text-cyan-300">{row.kd.toFixed(2)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Cosmetic Armory & Passes + Interactive Loadout Compare & Range Tester */}
-        <section id="armory" className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-cyan-400" />
-                <h2 className="text-lg font-black text-white">Cosmetic Armory &amp; Passes</h2>
-              </div>
-              <p className="mt-1 text-xs text-slate-400">
-                Compare weapon loadouts, test bursts on the live range dummy, or unlock optional cosmetics via non-custodial Pi checkout.
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-bold text-cyan-300">
-              {catalog?.attribution || "Powered by PegPay"}
-            </span>
-          </div>
-
-          <ArmoryRangePanel
-            selectedWeapon={selectedWeapon}
-            onSelectWeapon={onSelectWeapon}
-            onChallengeEvent={onChallengeEvent}
-          />
-
-          {checkoutNotice && (
-            <div className="rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-4 py-3 text-xs font-medium text-cyan-200">
-              {checkoutNotice}
-            </div>
-          )}
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {(catalog?.items ?? []).map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/80 p-4"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className="rounded-md px-2 py-0.5 text-xs font-bold"
-                      style={{ backgroundColor: `${item.accent}22`, color: item.accent }}
-                    >
-                      {item.badge}
-                    </span>
-                    <span className="text-sm font-black text-white">{item.displayPrice}</span>
-                  </div>
-                  <h3 className="mt-3 text-base font-extrabold text-white">{item.name}</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.description}</p>
-                </div>
-
                 <button
                   type="button"
-                  onClick={() => handleCheckout(item.id)}
-                  disabled={checkoutItemId === item.id}
-                  className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-xs font-extrabold text-cyan-200 transition hover:bg-cyan-500/20 disabled:opacity-60"
+                  onClick={() => onRoomCodeChange(generateSquadCode())}
+                  className="chamfer-sm h-8 border border-slate-700 bg-slate-900 px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-300 hover:text-white"
                 >
-                  {checkoutItemId === item.id ? "Quoting…" : `Unlock · ${item.displayPrice}`}
+                  New
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyInvite}
+                  className="chamfer-sm inline-flex h-8 items-center gap-1 border border-cyan-400/40 bg-cyan-500/10 px-2.5 text-[10px] font-black uppercase tracking-wider text-cyan-200 hover:bg-cyan-500/20"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? "Copied" : "Invite"}
                 </button>
               </div>
-            ))}
+            </div>
           </div>
         </section>
-      </main>
 
-      <footer className="border-t border-slate-800/80 bg-slate-950/90 py-6">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 text-sm text-slate-400 sm:flex-row">
-          <p className="text-sm">StrikeGrid · Built by DevWright Labs · Powered by PegPay</p>
-          <a
-            href="mailto:devwrightlabs@gmail.com"
-            className="inline-flex min-h-[44px] items-center text-sm text-cyan-300 hover:text-cyan-200"
+        {/* Quick Mobile Nav Strip */}
+        <div className="grid grid-cols-3 gap-2 sm:hidden">
+          <button
+            type="button"
+            onClick={() => onNavigate("/armory")}
+            className="chamfer-sm flex min-h-[40px] items-center justify-center gap-1.5 border border-amber-400/40 bg-amber-400/10 text-[11px] font-black uppercase tracking-wider text-amber-200"
           >
-            devwrightlabs@gmail.com
-          </a>
+            <Flame className="h-3.5 w-3.5" />
+            3D Store
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpsTab("challenges");
+              document.getElementById("ops-panel")?.scrollIntoView({ behavior: "smooth" });
+            }}
+            className="chamfer-sm flex min-h-[40px] items-center justify-center gap-1.5 border border-slate-800 bg-slate-900/90 text-[11px] font-black uppercase tracking-wider text-slate-200"
+          >
+            <Zap className="h-3.5 w-3.5 text-cyan-400" />
+            Challenges
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate("/leaderboard")}
+            className="chamfer-sm flex min-h-[40px] items-center justify-center gap-1.5 border border-slate-800 bg-slate-900/90 text-[11px] font-black uppercase tracking-wider text-slate-200"
+          >
+            <Trophy className="h-3.5 w-3.5 text-amber-400" />
+            Ranked
+          </button>
         </div>
-      </footer>
+
+        {/* CoD Mobile-Inspired 3D Store (/armory) */}
+        <CodStoreSection
+          catalog={catalog}
+          selectedWeapon={selectedWeapon}
+          onSelectWeapon={onSelectWeapon}
+          checkoutItemId={checkoutItemId}
+          checkoutNotice={checkoutNotice}
+          onCheckout={handleCheckout}
+          onChallengeEvent={onChallengeEvent}
+        />
+
+        {/* Collapsible / Tabbed Operations Panel: Daily Challenges & Ranked Standings */}
+        <section id="ops-panel" className="space-y-3">
+          <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+            <button
+              type="button"
+              onClick={() => setOpsTab("challenges")}
+              className={`chamfer-sm inline-flex min-h-[38px] items-center gap-1.5 border px-3 text-xs font-black uppercase tracking-wider ${
+                opsTab === "challenges"
+                  ? "border-cyan-400/60 bg-cyan-500/15 text-cyan-200"
+                  : "border-slate-800 bg-slate-900/80 text-slate-400"
+              }`}
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+              Daily Ops &amp; Badges
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpsTab("ranked")}
+              className={`chamfer-sm inline-flex min-h-[38px] items-center gap-1.5 border px-3 text-xs font-black uppercase tracking-wider ${
+                opsTab === "ranked"
+                  ? "border-amber-400/60 bg-amber-400/15 text-amber-200"
+                  : "border-slate-800 bg-slate-900/80 text-slate-400"
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              Ranked Standings
+            </button>
+          </div>
+
+          {opsTab === "challenges" ? (
+            <DailyChallengesPanel dailyState={dailyState} username={user?.username ?? "Operator"} />
+          ) : (
+            <div id="leaderboard" className="tac-panel chamfer-md overflow-hidden border">
+              <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5">
+                <h2 className="tac-display text-base font-black uppercase tracking-wider text-white">
+                  Global Ranked Leaderboard
+                </h2>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                  {leaderboardSource === "d1" ? "Live D1" : "Season Seeded"}
+                </span>
+              </div>
+              <div className="divide-y divide-slate-800/80">
+                {standings.slice(0, 8).map((row, idx) => (
+                  <div
+                    key={row.uid || row.username}
+                    className="flex items-center justify-between px-4 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-5 font-mono font-black text-amber-400">#{idx + 1}</span>
+                      <span className="font-bold text-slate-100">{row.username}</span>
+                      <span className="border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[9px] font-bold uppercase text-cyan-300">
+                        {row.rankTier}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 font-mono text-[11px] text-slate-300">
+                      <span>{row.kills}K</span>
+                      <span>{row.kd} KD</span>
+                      <span className="font-black text-amber-300">{row.rankPoints} RP</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
     </div>
   );
 }
