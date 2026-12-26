@@ -1118,9 +1118,19 @@ export class ArenaEngine {
 
     if (this.currentViewmodel) {
       this.currentViewmodel.visible = !this.scoped && this.alive;
-      const baseX = THREE.MathUtils.lerp(0.24, 0.0, this.adsBlend);
-      const baseY = THREE.MathUtils.lerp(-0.22, -0.145, this.adsBlend);
-      const baseZ = THREE.MathUtils.lerp(-0.46, -0.34, this.adsBlend);
+      // ADS: align the hollow red-dot window center exactly on the camera axis (crosshair)
+      // so the open sight picture stays unobstructed. Weapons without a red-dot
+      // (breacher ghost ring) fall back to their sight height.
+      const sightAnchor = this.currentViewmodel.getObjectByName("adsSightCenter");
+      const sightX = sightAnchor ? sightAnchor.position.x : 0;
+      const sightY = sightAnchor
+        ? sightAnchor.position.y
+        : this.weaponId === "breacher"
+          ? 0.095
+          : 0.118;
+      const baseX = THREE.MathUtils.lerp(0.24, -sightX, this.adsBlend);
+      const baseY = THREE.MathUtils.lerp(-0.22, -sightY, this.adsBlend);
+      const baseZ = THREE.MathUtils.lerp(-0.46, -0.36, this.adsBlend);
 
       const reloading = this.reloadEndAt > now;
       const cfg = WEAPONS[this.weaponId];

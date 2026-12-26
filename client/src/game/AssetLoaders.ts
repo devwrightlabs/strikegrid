@@ -30,6 +30,89 @@ function hexToColor(hex: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+
+// Wave 4.1: open hollow red-dot sight — thin bezel posts around a wide-open window,
+// a faint glass lens, and a tiny glowing reticle dot. Replaces the solid optic box
+// that used to fill the center of the screen while aiming down sights.
+function buildHollowRedDotSight(
+  frameMat: THREE.Material,
+  mountMat: THREE.Material,
+  centerY: number,
+  centerZ: number,
+  scale = 1
+): THREE.Group {
+  const sight = new THREE.Group();
+  sight.name = "redDotSight";
+
+  const halfW = 0.046 * scale;
+  const halfH = 0.04 * scale;
+  const post = 0.0052 * scale;
+  const depth = 0.012 * scale;
+
+  // Bottom rail mount (sits on the picatinny rail)
+  const mount = new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.5, 0.012 * scale, depth * 1.6), mountMat);
+  mount.position.set(0, -halfH - 0.006 * scale, 0);
+  const bottomBar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, post, depth), frameMat);
+  bottomBar.position.set(0, -halfH + post / 2, 0);
+
+  // Thin left + right vertical posts
+  const leftPost = new THREE.Mesh(new THREE.BoxGeometry(post, halfH * 2, depth), frameMat);
+  leftPost.position.set(-halfW + post / 2, 0, 0);
+  const rightPost = leftPost.clone();
+  rightPost.position.x = halfW - post / 2;
+
+  // Thin top bezel bar
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, post, depth), frameMat);
+  topBar.position.set(0, halfH - post / 2, 0);
+
+  // Very subtle translucent glass lens filling the open window
+  const glassMat = new THREE.MeshBasicMaterial({
+    color: 0x9fe8ff,
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const glass = new THREE.Mesh(
+    new THREE.PlaneGeometry((halfW - post) * 2, (halfH - post) * 2),
+    glassMat
+  );
+  glass.name = "redDotLens";
+  glass.position.set(0, 0, depth * 0.35);
+  glass.renderOrder = 2;
+
+  // Tiny bright glowing red reticle dot at the exact window center
+  const dotMat = new THREE.MeshBasicMaterial({
+    color: 0xff2a2a,
+    transparent: true,
+    opacity: 0.98,
+    depthWrite: false,
+  });
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0026 * scale, 10, 10), dotMat);
+  dot.name = "redDotReticle";
+  dot.position.set(0, 0, depth * 0.2);
+  dot.renderOrder = 3;
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0xff3b3b,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  });
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(0.0052 * scale, 10, 10), haloMat);
+  halo.position.copy(dot.position);
+  halo.renderOrder = 3;
+
+  sight.add(mount, bottomBar, leftPost, rightPost, topBar, glass, halo, dot);
+  sight.position.set(0, centerY, centerZ);
+
+  // Anchor marking the sight-window center so ADS can align it to the crosshair
+  const anchor = new THREE.Object3D();
+  anchor.name = "adsSightCenter";
+  anchor.position.set(0, centerY, centerZ);
+  sight.userData.anchor = anchor;
+  return sight;
+}
+
 export function buildDetailedWeaponModel(
   weaponId: WeaponId,
   appearance?: WeaponAppearance
@@ -137,13 +220,8 @@ export function buildDetailedWeaponModel(
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.11, 0.26), gunmetal);
     stock.position.set(0, 0.0, 0.34);
 
-    // Holographic optic
-    const opticHousing = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.062, 0.11), gunmetal);
-    opticHousing.position.set(0, 0.115, 0.02);
-    const opticLens = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.01), lensMat);
-    opticLens.position.set(0, 0.115, -0.032);
-    const reticle = new THREE.Mesh(new THREE.SphereGeometry(0.005, 8, 8), glowMat);
-    reticle.position.set(0, 0.115, -0.02);
+    // Open hollow red-dot sight (Wave 4.1) — clear window around the crosshair in ADS
+    const redDotSight = buildHollowRedDotSight(gunmetal, brushedSteel, 0.118, 0.02);
 
     // Side telemetry strips
     const stripL = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.016, 0.38), glowMat);
@@ -164,9 +242,7 @@ export function buildDetailedWeaponModel(
       grip,
       foregrip,
       stock,
-      opticHousing,
-      opticLens,
-      reticle,
+      redDotSight,
       stripL,
       stripR,
       muzzleAnchor
@@ -194,12 +270,8 @@ export function buildDetailedWeaponModel(
     const wireStock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.075, 0.18), brushedSteel);
     wireStock.position.set(0, 0.01, 0.27);
 
-    const reflexBase = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.024, 0.08), gunmetal);
-    reflexBase.position.set(0, 0.088, 0.0);
-    const reflexFrame = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.044, 0.018), brushedSteel);
-    reflexFrame.position.set(0, 0.118, -0.022);
-    const reflexGlass = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.032, 0.008), lensMat);
-    reflexGlass.position.set(0, 0.118, -0.022);
+    // Open hollow reflex red-dot sight (Wave 4.1) instead of a solid reflex frame
+    const redDotSight = buildHollowRedDotSight(gunmetal, brushedSteel, 0.118, -0.01, 0.92);
 
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.006, 8, 18), glowMat);
     ring.position.set(0, 0.022, -0.35);
@@ -216,9 +288,7 @@ export function buildDetailedWeaponModel(
       mag,
       grip,
       wireStock,
-      reflexBase,
-      reflexFrame,
-      reflexGlass,
+      redDotSight,
       ring,
       strip,
       muzzleAnchor
@@ -306,6 +376,10 @@ export function buildDetailedWeaponModel(
       muzzleAnchor
     );
   }
+
+  // Lift the ADS alignment anchor out of the sight group onto the weapon root
+  const sightRoot = group.getObjectByName("redDotSight");
+  if (sightRoot?.userData.anchor) group.add(sightRoot.userData.anchor as THREE.Object3D);
 
   group.traverse((child) => {
     if (child instanceof THREE.Mesh) {

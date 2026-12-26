@@ -256,10 +256,10 @@ export function HomeView({
                 type="button"
                 disabled={authLoading}
                 onClick={onSignIn}
-                className="chamfer-sm inline-flex min-h-[36px] items-center gap-1.5 bg-amber-400 px-3 text-[11px] font-black uppercase tracking-wider text-slate-950 hover:bg-amber-300 disabled:opacity-60"
+                className="chamfer-sm inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap bg-amber-400 px-2 text-[10px] font-black uppercase tracking-wide text-slate-950 hover:bg-amber-300 disabled:opacity-60 sm:gap-1.5 sm:px-3 sm:text-[11px] sm:tracking-wider"
               >
                 <Shield className="h-3.5 w-3.5" />
-                {authLoading ? "Signing in..." : "Sign in with Pi"}
+                <span className="whitespace-nowrap">{authLoading ? "Signing in..." : "Sign in with Pi"}</span>
               </button>
             )}
           </div>

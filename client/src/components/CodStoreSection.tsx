@@ -53,7 +53,7 @@ export function CodStoreSection({
   );
 
   return (
-    <section id="armory" className="scroll-mt-2 space-y-4">
+    <section id="armory" className="scroll-mt-20 space-y-4">
       {/* Tactical Store Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 pb-3">
         <div>
@@ -111,7 +111,7 @@ export function CodStoreSection({
                       MYTHIC FEATURED
                     </span>
                     <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                      Season 1 Draw
+                      Season 1 Drop
                     </span>
                   </div>
                   <h3 className="tac-display text-2xl font-black uppercase leading-none text-white sm:text-3xl">
