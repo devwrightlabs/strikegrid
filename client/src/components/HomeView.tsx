@@ -11,6 +11,8 @@ import {
   Timer,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
   Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -19,15 +21,26 @@ import type { MatchMode } from "../game/ArenaEngine";
 import {
   fetchLeaderboard,
   fetchShopCatalog,
-  generateRoomCode,
   requestShopCheckout,
   type LeaderboardEntry,
   type ShopCatalogResponse,
 } from "../lib/api";
+import type { ChallengeEventType, DailyProgressState } from "../lib/dailyChallenges";
+import type { HudSettings } from "../lib/hudSettings";
 import type { PiAuthUser } from "../lib/piSandbox";
+import { sfx } from "../lib/sfx";
+import {
+  buildSquadInviteUrl,
+  generateSquadCode,
+  isValidSquadCode,
+  normalizeSquadCode,
+} from "../lib/squadCode";
+import { ArmoryRangePanel } from "./ArmoryRangePanel";
+import { DailyChallengesPanel } from "./DailyChallengesPanel";
 import { StrikeGridLogo } from "./Logo";
 
 interface HomeViewProps {
+  currentPath: string;
   user: PiAuthUser | null;
   authLoading: boolean;
   authError: string | null;
@@ -35,13 +48,19 @@ interface HomeViewProps {
   selectedWeapon: WeaponId;
   onSelectWeapon: (id: WeaponId) => void;
   roomCode: string;
+  joinedFromLink: boolean;
   onRoomCodeChange: (code: string) => void;
   onDeploy: (mode: MatchMode, roomCode: string) => void;
+  settings: HudSettings;
+  onSettingsChange: (next: HudSettings) => void;
   onOpenSettings: () => void;
   onNavigate: (path: string) => void;
+  dailyState: DailyProgressState;
+  onChallengeEvent: (event: ChallengeEventType) => void;
 }
 
 export function HomeView({
+  currentPath,
   user,
   authLoading,
   authError,
@@ -49,14 +68,21 @@ export function HomeView({
   selectedWeapon,
   onSelectWeapon,
   roomCode,
+  joinedFromLink,
   onRoomCodeChange,
   onDeploy,
+  settings,
+  onSettingsChange,
   onOpenSettings,
   onNavigate,
+  dailyState,
+  onChallengeEvent,
 }: HomeViewProps) {
   const [standings, setStandings] = useState<LeaderboardEntry[]>([]);
   const [leaderboardSource, setLeaderboardSource] = useState<string>("seeded");
+  const [leaderboardSettled, setLeaderboardSettled] = useState(false);
   const [catalog, setCatalog] = useState<ShopCatalogResponse | null>(null);
+  const [catalogSettled, setCatalogSettled] = useState(false);
   const [copied, setCopied] = useState(false);
   const [joinInput, setJoinInput] = useState(roomCode);
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
@@ -67,33 +93,88 @@ export function HomeView({
   }, [roomCode]);
 
   useEffect(() => {
+    let active = true;
     fetchLeaderboard()
       .then((res) => {
+        if (!active) return;
         setStandings(res.standings);
         setLeaderboardSource(res.source);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLeaderboardSettled(true);
+      });
+
     fetchShopCatalog()
-      .then((res) => setCatalog(res))
-      .catch(() => {});
+      .then((res) => {
+        if (!active) return;
+        setCatalog(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCatalogSettled(true);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
+  // Re-run scrollIntoView after async leaderboard & shop catalog finish rendering so
+  // direct navigation to /armory or /leaderboard lands cleanly on the section heading.
+  useEffect(() => {
+    const targetId =
+      currentPath === "/armory"
+        ? "armory"
+        : currentPath === "/leaderboard"
+          ? "leaderboard"
+          : null;
+    if (!targetId) return;
+
+    let raf1 = 0;
+    let raf2 = 0;
+    const align = () => {
+      const el = document.getElementById(targetId);
+      if (el) {
+        el.scrollIntoView({ behavior: "instant" as ScrollBehavior, block: "start" });
+      }
+    };
+
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(align);
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [currentPath, leaderboardSettled, catalogSettled]);
+
+  const normalizedCode = normalizeSquadCode(joinInput);
+  const codeValid = isValidSquadCode(normalizedCode);
+  const activeCode = codeValid ? normalizedCode : roomCode || generateSquadCode();
+
   const copyInviteLink = async () => {
-    const code = (joinInput.trim() || roomCode || generateRoomCode()).toUpperCase();
+    const code = codeValid ? normalizedCode : generateSquadCode();
+    setJoinInput(code);
     onRoomCodeChange(code);
-    const shareUrl = `${window.location.origin}/?room=${encodeURIComponent(code)}`;
+    const shareUrl = buildSquadInviteUrl(window.location.origin, code);
+    sfx.playUiClick();
+    onChallengeEvent("squad_share");
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setCopied(false);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     }
   };
 
   const handleCheckout = async (itemId: string) => {
     setCheckoutItemId(itemId);
     setCheckoutNotice(null);
+    sfx.playUiClick();
     try {
       const res = await requestShopCheckout(itemId);
       if (res.ok) {
@@ -113,8 +194,6 @@ export function HomeView({
     }
   };
 
-  const activeCode = (joinInput.trim() || roomCode).toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 12) || "SG-MAIN";
-
   return (
     <div className="sg-grid-bg min-h-screen w-full overflow-x-hidden text-slate-100">
       <a
@@ -126,7 +205,7 @@ export function HomeView({
       {/* Top Navigation Header */}
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex min-w-0 items-center gap-2.5">
             <StrikeGridLogo size={36} />
             <div className="min-w-0">
               <p className="truncate text-base font-black tracking-tight text-white">StrikeGrid</p>
@@ -245,16 +324,38 @@ export function HomeView({
                 Daily 3-Min Blitz Challenge
               </button>
             </div>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900/80 px-4 text-sm font-bold text-cyan-200"
-            >
-              Controls &amp; 60 FPS
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                data-testid="open-hud-settings"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900/80 px-4 text-sm font-bold text-cyan-200"
+              >
+                Controls &amp; 60 FPS
+              </button>
+              <button
+                type="button"
+                aria-pressed={settings.sfxEnabled}
+                data-testid="quick-sfx-toggle"
+                onClick={() => {
+                  const nextEnabled = !settings.sfxEnabled;
+                  sfx.setEnabled(nextEnabled);
+                  onSettingsChange({ ...settings, sfxEnabled: nextEnabled });
+                  if (nextEnabled) sfx.playUiClick();
+                }}
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-sm font-bold ${
+                  settings.sfxEnabled
+                    ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200"
+                    : "border-slate-700 bg-slate-900/80 text-slate-300"
+                }`}
+              >
+                {settings.sfxEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                {settings.sfxEnabled ? "SFX On" : "SFX Off"}
+              </button>
+            </div>
           </div>
 
-          {/* Right Panel: Loadout & 1-Tap Squad Room */}
+          {/* Right Panel: Loadout & 6-Char Private Squad Code */}
           <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/85 p-5 shadow-xl lg:col-span-5">
             <div>
               <div className="flex items-center justify-between">
@@ -270,7 +371,10 @@ export function HomeView({
                     <button
                       key={w.id}
                       type="button"
-                      onClick={() => onSelectWeapon(w.id)}
+                      onClick={() => {
+                        sfx.playUiClick();
+                        onSelectWeapon(w.id);
+                      }}
                       className={`min-h-[54px] rounded-xl border p-2.5 text-left transition ${
                         active
                           ? "border-cyan-400 bg-cyan-500/15 text-white"
@@ -315,48 +419,72 @@ export function HomeView({
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-1.5 text-xs font-bold tracking-[0.16em] text-amber-400 uppercase">
                   <Users className="h-3.5 w-3.5" />
-                  1-Tap Squad Room
+                  Quick-Join Private Squad
                 </h2>
                 <button
                   type="button"
+                  data-testid="new-squad-code"
                   onClick={() => {
-                    const next = generateRoomCode();
+                    const next = generateSquadCode();
+                    sfx.playUiClick();
                     setJoinInput(next);
                     onRoomCodeChange(next);
+                    onChallengeEvent("squad_share");
                   }}
                   className="inline-flex min-h-[44px] items-center px-2 text-xs font-bold text-cyan-300 hover:text-cyan-200"
                 >
                   New Code
                 </button>
               </div>
-              <div className="mt-2.5 flex gap-2">
+              <div className="mt-2 flex gap-2">
                 <input
                   type="text"
-                  aria-label="Squad room code"
+                  aria-label="Private squad 6-character code"
+                  data-testid="squad-code-input"
                   value={joinInput}
+                  maxLength={6}
                   onChange={(e) => {
-                    const val = e.target.value.toUpperCase().slice(0, 12);
+                    const val = normalizeSquadCode(e.target.value);
                     setJoinInput(val);
                     onRoomCodeChange(val);
                   }}
-                  placeholder="SG-XXXX"
-                  className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-bold tracking-wider text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                  placeholder="SG7K2P"
+                  className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 font-mono text-sm font-black tracking-[0.18em] text-white uppercase placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={copyInviteLink}
+                  data-testid="copy-squad-invite"
                   className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25"
                 >
                   {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-                  {copied ? "Copied" : "Copy Link"}
+                  {copied ? "Copied!" : "Copy Invite Link"}
                 </button>
               </div>
-              <p className="mt-2 text-xs text-slate-400">
-                Share your squad link to join the same 4v4 Cloudflare Durable Object room. Smart AI bots backfill empty slots automatically.
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span
+                  data-testid="squad-code-status"
+                  className={codeValid ? "font-bold text-emerald-300" : "font-semibold text-amber-300"}
+                >
+                  {codeValid
+                    ? joinedFromLink
+                      ? `Joined Squad ${normalizedCode} via invite link`
+                      : `Ready · 6-char Squad Code ${normalizedCode}`
+                    : "Enter 6 letters/numbers (e.g. SG7K2P)"}
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs text-slate-400">
+                Friends opening your <span className="font-mono text-cyan-300">?squad={activeCode}</span> link in Pi Browser auto-join the same 4v4 squad lobby.
               </p>
             </div>
           </div>
         </section>
+
+        {/* Daily Challenges & Local Mastery Badges */}
+        <DailyChallengesPanel
+          dailyState={dailyState}
+          username={user ? user.username : "GuestPilot"}
+        />
 
         {/* Arena Mechanics & Killstreaks */}
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -444,7 +572,7 @@ export function HomeView({
           </div>
         </section>
 
-        {/* Cosmetic Armory & Passes (Pi-Only Pricing via Public PegPay SDK) */}
+        {/* Cosmetic Armory & Passes + Interactive Loadout Compare & Range Tester */}
         <section id="armory" className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
@@ -453,13 +581,19 @@ export function HomeView({
                 <h2 className="text-lg font-black text-white">Cosmetic Armory &amp; Passes</h2>
               </div>
               <p className="mt-1 text-xs text-slate-400">
-                Optional cosmetics &amp; private hosting passes — 100% non-custodial Pi checkout, zero pay-to-win.
+                Compare weapon loadouts, test bursts on the live range dummy, or unlock optional cosmetics via non-custodial Pi checkout.
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-bold text-cyan-300">
               {catalog?.attribution || "Powered by PegPay"}
             </span>
           </div>
+
+          <ArmoryRangePanel
+            selectedWeapon={selectedWeapon}
+            onSelectWeapon={onSelectWeapon}
+            onChallengeEvent={onChallengeEvent}
+          />
 
           {checkoutNotice && (
             <div className="rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-4 py-3 text-xs font-medium text-cyan-200">

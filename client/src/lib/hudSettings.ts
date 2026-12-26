@@ -11,6 +11,7 @@ export interface HudSettings {
   hudOpacity: number;
   autoFireDefault: boolean;
   performanceMode: boolean;
+  sfxEnabled: boolean;
 }
 
 export const DEFAULT_HUD_SETTINGS: HudSettings = {
@@ -19,6 +20,7 @@ export const DEFAULT_HUD_SETTINGS: HudSettings = {
   hudOpacity: 1,
   autoFireDefault: false,
   performanceMode: false,
+  sfxEnabled: true,
 };
 
 export const TOUCH_SCALE_PX: Record<TouchScale, { joystick: number; knob: number; action: number; fire: number }> = {
@@ -40,12 +42,14 @@ export function normalizeHudSettings(input: unknown): HudSettings {
       ? raw.touchScale
       : DEFAULT_HUD_SETTINGS.touchScale;
   const handedness: Handedness = raw.handedness === "left" ? "left" : "right";
+  const sfxEnabled = typeof raw.sfxEnabled === "boolean" ? raw.sfxEnabled : DEFAULT_HUD_SETTINGS.sfxEnabled;
   return {
     touchScale,
     handedness,
     hudOpacity: clampOpacity(typeof raw.hudOpacity === "number" ? raw.hudOpacity : Number(raw.hudOpacity)),
     autoFireDefault: Boolean(raw.autoFireDefault),
     performanceMode: Boolean(raw.performanceMode),
+    sfxEnabled,
   };
 }
 

@@ -14,6 +14,7 @@ import { getBotName, pickSpawn, updateBotAI, type BotEntity } from "./BotAI";
 import { MultiplayerClient } from "./MultiplayerClient";
 import { WEAPONS, type WeaponId } from "./Weapons";
 import { sfx } from "../lib/sfx";
+import { createStreakState, registerElimination, resetStreakOnDeath, type StreakCallout, type StreakState } from "../lib/killstreak";
 import { loadHudSettings } from "../lib/hudSettings";
 
 export type MatchMode = "standard" | "blitz";
@@ -86,6 +87,7 @@ export interface HudSnapshot {
   pointerLocked: boolean;
   matchEnded: boolean;
   bannerText: string | null;
+  announcer: StreakCallout | null;
   humanCount: number;
   botSlots: number;
 }
@@ -107,6 +109,7 @@ export class ArenaEngine {
   private username: string;
   private onHud: (hud: HudSnapshot) => void;
   private onMatchEnd: (summary: MatchResultSummary) => void;
+  private onChallengeEvent?: (event: "elimination" | "streak") => void;
 
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
@@ -177,6 +180,9 @@ export class ArenaEngine {
   private hitMarkerUntil = 0;
   private bannerText: string | null = null;
   private bannerUntil = 0;
+  private streakTracker: StreakState = createStreakState();
+  private announcer: StreakCallout | null = null;
+  private announcerUntil = 0;
   private killFeed: KillFeedItem[] = [];
   private feedSeq = 1;
 
@@ -204,6 +210,7 @@ export class ArenaEngine {
     initialWeapon: WeaponId;
     onHud: (hud: HudSnapshot) => void;
     onMatchEnd: (summary: MatchResultSummary) => void;
+    onChallengeEvent?: (event: "elimination" | "streak") => void;
   }) {
     this.container = opts.container;
     this.mode = opts.mode;
@@ -212,6 +219,7 @@ export class ArenaEngine {
     this.weaponId = opts.initialWeapon;
     this.onHud = opts.onHud;
     this.onMatchEnd = opts.onMatchEnd;
+    this.onChallengeEvent = opts.onChallengeEvent;
 
     const durationMs = this.mode === "blitz" ? 180_000 : 300_000;
     this.matchEndsAt = performance.now() + durationMs;
@@ -652,20 +660,31 @@ export class ArenaEngine {
       const byPlayer = !killerName;
       if (byPlayer) {
         this.kills += 1;
-        this.streak += 1;
+        const { state: nextStreakState, callout } = registerElimination(this.streakTracker, now);
+        this.streakTracker = nextStreakState;
+        this.streak = nextStreakState.streak;
         this.topStreak = Math.max(this.topStreak, this.streak);
         this.alphaScore += 1;
         this.mp.sendKill(bot.name, weaponLabel);
+        this.onChallengeEvent?.("elimination");
 
         if (this.streak === 3) {
           this.uavReady = true;
-          this.showBanner("3-KILL STREAK: UAV RADAR READY [E]", now);
         } else if (this.streak === 5) {
           this.overdriveReady = true;
-          this.showBanner("5-KILL STREAK: SPEED OVERDRIVE READY [F]", now);
         } else if (this.streak === 7) {
           this.orbitalReady = true;
-          this.showBanner("7-KILL STREAK: ORBITAL PULSE READY [G]", now);
+        }
+
+        if (callout) {
+          this.announcer = callout;
+          this.announcerUntil = now + 2800;
+          this.onChallengeEvent?.("streak");
+          if (callout.sfxType === "streak") {
+            sfx.playStreakFanfare(callout.streak);
+          } else {
+            sfx.playMultiKill(callout.multiKill);
+          }
         }
       } else if (killerTeam === "alpha") {
         this.alphaScore += 1;
@@ -693,6 +712,7 @@ export class ArenaEngine {
       this.alive = false;
       this.deaths += 1;
       this.streak = 0;
+      this.streakTracker = resetStreakOnDeath(this.streakTracker);
       this.omegaScore += 1;
       this.scoped = false;
       this.respawnAt = now + 3000;
@@ -1019,6 +1039,7 @@ export class ArenaEngine {
       pointerLocked: this.pointerLocked,
       matchEnded: this.matchEnded,
       bannerText: now < this.bannerUntil ? this.bannerText : null,
+      announcer: now < this.announcerUntil ? this.announcer : null,
       humanCount: this.humanCount,
       botSlots: this.botSlots,
     });

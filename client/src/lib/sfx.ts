@@ -1,14 +1,20 @@
 // Procedural Web Audio API synthesizer for crisp, zero-asset arena combat SFX.
-// Gracefully no-ops when AudioContext is unavailable or muted.
+// Safely initializes/resumes AudioContext on user gesture and gracefully no-ops when muted.
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public muted = false;
 
+  setEnabled(enabled: boolean) {
+    this.muted = !enabled;
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === "undefined") return null;
     if (!this.ctx) {
-      const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtor) return null;
       try {
         this.ctx = new AudioCtor();
@@ -17,9 +23,30 @@ class SoundEngine {
       }
     }
     if (this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => {});
+      try {
+        this.ctx.resume().catch(() => {});
+      } catch {
+        return null;
+      }
     }
     return this.ctx;
+  }
+
+  playUiClick() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(560, now);
+    osc.frequency.exponentialRampToValueAtTime(840, now + 0.04);
+    gain.gain.setValueAtTime(0.055, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.05);
   }
 
   playShot(weaponId: string) {
@@ -81,6 +108,46 @@ class SoundEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.095);
+  }
+
+  playMultiKill(multiCount = 2) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = multiCount >= 4 ? [587, 784, 1047, 1319] : multiCount === 3 ? [523, 659, 988] : [523, 784];
+    notes.forEach((freq, i) => {
+      const start = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.09, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.15);
+    });
+  }
+
+  playStreakFanfare(streak = 3) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const chord = streak >= 7 ? [440, 554, 659, 880] : streak >= 5 ? [392, 494, 587, 784] : [330, 440, 659];
+    chord.forEach((freq, i) => {
+      const start = now + i * 0.075;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.07, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.26);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.28);
+    });
   }
 
   playJumpPad() {

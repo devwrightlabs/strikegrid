@@ -1,12 +1,25 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ArenaView } from "./components/ArenaView";
 import { HomeView } from "./components/HomeView";
 import { HudSettingsModal } from "./components/HudSettingsModal";
 import type { MatchMode } from "./game/ArenaEngine";
 import type { WeaponId } from "./game/Weapons";
-import { generateRoomCode } from "./lib/api";
+import {
+  loadDailyState,
+  recordChallengeEvent,
+  saveDailyState,
+  type ChallengeEventType,
+  type DailyProgressState,
+} from "./lib/dailyChallenges";
 import { loadHudSettings, saveHudSettings, type HudSettings } from "./lib/hudSettings";
 import { ensurePiInitialized, signInWithPi, type PiAuthUser } from "./lib/piSandbox";
+import { sfx } from "./lib/sfx";
+import {
+  generateSquadCode,
+  isValidSquadCode,
+  normalizeSquadCode,
+  parseSquadCodeFromLocation,
+} from "./lib/squadCode";
 
 type RouteView = "home" | "arena";
 
@@ -40,36 +53,27 @@ function syncDocumentMeta(pathname: string) {
   link.href = href;
 }
 
-function scrollForPath(pathname: string) {
-  const path = normalizePath(pathname);
-  const id = path === "/leaderboard" ? "leaderboard" : path === "/armory" ? "armory" : null;
-  if (!id) {
-    window.scrollTo(0, 0);
-    return;
-  }
-  const scroll = () => {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ block: "start" });
-  };
-  requestAnimationFrame(() => {
-    scroll();
-    window.setTimeout(scroll, 80);
-  });
-}
-
 export default function App() {
+  const [currentPath, setCurrentPath] = useState<string>(() => {
+    if (typeof window === "undefined") return "/";
+    return normalizePath(window.location.pathname);
+  });
   const [view, setView] = useState<RouteView>(() => {
     if (typeof window === "undefined") return "home";
     return viewFromPath(window.location.pathname);
   });
   const [mode, setMode] = useState<MatchMode>("standard");
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>("vx47");
+  const [joinedFromLink, setJoinedFromLink] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return parseSquadCodeFromLocation(window.location.search, window.location.hash) !== null;
+  });
   const [roomCode, setRoomCode] = useState<string>(() => {
     if (typeof window !== "undefined") {
-      const param = new URLSearchParams(window.location.search).get("room");
-      if (param && param.trim()) return param.trim().toUpperCase().slice(0, 12);
+      const parsed = parseSquadCodeFromLocation(window.location.search, window.location.hash);
+      if (parsed) return parsed;
     }
-    return generateRoomCode();
+    return generateSquadCode();
   });
 
   const [user, setUser] = useState<PiAuthUser | null>(null);
@@ -77,30 +81,64 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [settings, setSettings] = useState<HudSettings>(() => loadHudSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dailyState, setDailyState] = useState<DailyProgressState>(() => loadDailyState());
+
+  useEffect(() => {
+    sfx.setEnabled(settings.sfxEnabled);
+  }, [settings.sfxEnabled]);
 
   useEffect(() => {
     ensurePiInitialized();
     syncDocumentMeta(window.location.pathname);
-    scrollForPath(window.location.pathname);
     const onPop = () => {
-      setView(viewFromPath(window.location.pathname));
-      syncDocumentMeta(window.location.pathname);
-      scrollForPath(window.location.pathname);
+      const path = normalizePath(window.location.pathname);
+      setCurrentPath(path);
+      setView(viewFromPath(path));
+      syncDocumentMeta(path);
+      const parsed = parseSquadCodeFromLocation(window.location.search, window.location.hash);
+      if (parsed) {
+        setRoomCode(parsed);
+        setJoinedFromLink(true);
+      }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  const handleChallengeEvent = useCallback((eventType: ChallengeEventType) => {
+    setDailyState((prev) => {
+      const { state } = recordChallengeEvent(prev, eventType, 1);
+      return saveDailyState(state);
+    });
+  }, []);
+
   const navigate = (path: string) => {
     const url = new URL(path, window.location.origin);
-    window.history.pushState({}, "", url.pathname + url.search);
-    setView(viewFromPath(url.pathname));
-    syncDocumentMeta(url.pathname);
-    scrollForPath(url.pathname);
+    const normalized = normalizePath(url.pathname);
+    window.history.pushState({}, "", normalized + url.search);
+    setCurrentPath(normalized);
+    setView(viewFromPath(normalized));
+    syncDocumentMeta(normalized);
+    if (normalized === "/") {
+      window.scrollTo(0, 0);
+    }
   };
 
   const updateSettings = (next: HudSettings) => {
-    setSettings(saveHudSettings(next));
+    const saved = saveHudSettings(next);
+    sfx.setEnabled(saved.sfxEnabled);
+    setSettings(saved);
+  };
+
+  const handleRoomCodeChange = (nextRaw: string) => {
+    const normalized = normalizeSquadCode(nextRaw);
+    setRoomCode(normalized);
+    if (isValidSquadCode(normalized) && typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("squad", normalized);
+      url.searchParams.delete("room");
+      window.history.replaceState({}, "", url.pathname + url.search);
+    }
   };
 
   const handleSignIn = async () => {
@@ -117,13 +155,19 @@ export default function App() {
   };
 
   const handleDeploy = (nextMode: MatchMode, code: string) => {
+    const validCode = isValidSquadCode(normalizeSquadCode(code))
+      ? normalizeSquadCode(code)
+      : generateSquadCode();
     setMode(nextMode);
-    setRoomCode(code);
+    setRoomCode(validCode);
+    setCurrentPath("/arena");
     setView("arena");
-    if (normalizePath(window.location.pathname) !== "/arena") {
-      const search = window.location.search;
-      window.history.pushState({}, "", "/arena" + search);
-    }
+    handleChallengeEvent("match_deploy");
+    const url = new URL(window.location.href);
+    url.pathname = "/arena";
+    url.searchParams.set("squad", validCode);
+    url.searchParams.delete("room");
+    window.history.pushState({}, "", url.pathname + url.search);
     syncDocumentMeta("/arena");
   };
 
@@ -137,19 +181,24 @@ export default function App() {
         initialWeapon={selectedWeapon}
         settings={settings}
         onSettingsChange={updateSettings}
+        onChallengeEvent={handleChallengeEvent}
         onExit={() => {
           setView("home");
+          setCurrentPath("/");
           window.history.pushState({}, "", "/");
           syncDocumentMeta("/");
           window.scrollTo(0, 0);
         }}
         onJoinRoom={(code, nextMode) => {
-          setRoomCode(code);
+          const validCode = normalizeSquadCode(code) || generateSquadCode();
+          setRoomCode(validCode);
           setMode(nextMode);
+          setCurrentPath("/arena");
           setView("arena");
           const url = new URL(window.location.href);
           url.pathname = "/arena";
-          url.searchParams.set("room", code);
+          url.searchParams.set("squad", validCode);
+          url.searchParams.delete("room");
           window.history.replaceState({}, "", url.pathname + url.search);
         }}
       />
@@ -159,6 +208,7 @@ export default function App() {
   return (
     <>
       <HomeView
+        currentPath={currentPath}
         user={user}
         authLoading={authLoading}
         authError={authError}
@@ -166,10 +216,15 @@ export default function App() {
         selectedWeapon={selectedWeapon}
         onSelectWeapon={setSelectedWeapon}
         roomCode={roomCode}
-        onRoomCodeChange={setRoomCode}
+        joinedFromLink={joinedFromLink}
+        onRoomCodeChange={handleRoomCodeChange}
         onDeploy={handleDeploy}
+        settings={settings}
+        onSettingsChange={updateSettings}
         onOpenSettings={() => setSettingsOpen(true)}
         onNavigate={navigate}
+        dailyState={dailyState}
+        onChallengeEvent={handleChallengeEvent}
       />
       {settingsOpen && (
         <HudSettingsModal

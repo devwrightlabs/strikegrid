@@ -1,5 +1,6 @@
-import { X } from "lucide-react";
+import { Volume2, VolumeX, X } from "lucide-react";
 import type { Handedness, HudSettings, TouchScale } from "../lib/hudSettings";
+import { sfx } from "../lib/sfx";
 
 interface HudSettingsModalProps {
   settings: HudSettings;
@@ -93,6 +94,29 @@ export function HudSettingsModal({ settings, onChange, onClose }: HudSettingsMod
               className="mt-3 h-11 w-full accent-cyan-400"
             />
           </label>
+
+          <button
+            type="button"
+            aria-pressed={settings.sfxEnabled}
+            data-testid="hud-sfx-toggle"
+            onClick={() => {
+              const nextEnabled = !settings.sfxEnabled;
+              sfx.setEnabled(nextEnabled);
+              set({ sfxEnabled: nextEnabled });
+              if (nextEnabled) sfx.playUiClick();
+            }}
+            className={`flex min-h-[44px] w-full items-center justify-between rounded-xl border px-4 text-sm font-bold ${
+              settings.sfxEnabled
+                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100"
+                : "border-slate-700 bg-slate-950 text-slate-300"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              {settings.sfxEnabled ? <Volume2 className="h-4 w-4 text-emerald-300" /> : <VolumeX className="h-4 w-4 text-slate-400" />}
+              Arcade Synth SFX
+            </span>
+            <span>{settings.sfxEnabled ? "SFX On" : "SFX Off"}</span>
+          </button>
 
           <button
             type="button"

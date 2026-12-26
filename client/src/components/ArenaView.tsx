@@ -37,6 +37,7 @@ interface ArenaViewProps {
   onSettingsChange: (next: HudSettings) => void;
   onExit: () => void;
   onJoinRoom: (code: string, mode: MatchMode) => void;
+  onChallengeEvent?: (event: "elimination" | "streak") => void;
 }
 
 function formatTime(sec: number): string {
@@ -55,11 +56,12 @@ export function ArenaView({
   onSettingsChange,
   onExit,
   onJoinRoom,
+  onChallengeEvent,
 }: ArenaViewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ArenaEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
-  const [muted, setMuted] = useState(false);
+  const muted = !settings.sfxEnabled;
   const [matchSummary, setMatchSummary] = useState<MatchResultSummary | null>(null);
   const [matchReport, setMatchReport] = useState<MatchReportResponse | null>(null);
   const [matchKey, setMatchKey] = useState(0);
@@ -83,6 +85,7 @@ export function ArenaView({
       roomCode: activeRoom,
       username,
       initialWeapon,
+      onChallengeEvent,
       onHud: (snapshot) => setHud(snapshot),
       onMatchEnd: async (summary) => {
         setMatchSummary(summary);
@@ -274,9 +277,10 @@ export function ArenaView({
               type="button"
               aria-label={muted ? "Unmute sound" : "Mute sound"}
               onClick={() => {
-                const next = !muted;
-                setMuted(next);
-                sfx.muted = next;
+                const nextEnabled = muted;
+                sfx.setEnabled(nextEnabled);
+                onSettingsChange({ ...settings, sfxEnabled: nextEnabled });
+                if (nextEnabled) sfx.playUiClick();
               }}
               className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-950/85 text-slate-200 hover:bg-slate-800"
             >
@@ -321,8 +325,30 @@ export function ArenaView({
         </div>
       </div>
 
-      {/* Transient Streak / Overcharge Banner */}
-      {hud?.bannerText && (
+      {/* Killstreak & Multi-Kill Announcer Banner (non-blocking at 390x844) */}
+      {hud?.announcer && (
+        <div
+          role="status"
+          data-testid="arena-streak-banner"
+          className="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center px-4"
+        >
+          <div
+            className={`rounded-2xl border px-4 py-2 text-center shadow-xl backdrop-blur-md ${
+              hud.announcer.accent === "rose"
+                ? "border-rose-400/70 bg-rose-950/90 text-rose-200"
+                : hud.announcer.accent === "amber"
+                  ? "border-amber-400/70 bg-amber-950/90 text-amber-200"
+                  : "border-cyan-400/70 bg-cyan-950/90 text-cyan-200"
+            }`}
+          >
+            <p className="text-sm font-black tracking-[0.16em] uppercase">{hud.announcer.headline}</p>
+            <p className="text-[11px] font-semibold opacity-90">{hud.announcer.subtitle}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Transient Overcharge / Utility Banner */}
+      {hud?.bannerText && !hud?.announcer && (
         <div className="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center px-4">
           <div className="rounded-xl border border-amber-400/50 bg-slate-950/90 px-4 py-2 text-center text-xs font-black tracking-wide text-amber-300 shadow-lg">
             {hud.bannerText}
