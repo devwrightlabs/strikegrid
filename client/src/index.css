@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #070b14;
+    color: #f1f5f9;
+    overflow-x: hidden;
+  }
+}
+
+.sg-grid-bg {
+  background-image:
+    radial-gradient(circle at 20% 0%, rgba(6, 182, 212, 0.16), transparent 45%),
+    radial-gradient(circle at 85% 15%, rgba(245, 158, 11, 0.12), transparent 40%),
+    linear-gradient(rgba(30, 41, 59, 0.35) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 41, 59, 0.35) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+}

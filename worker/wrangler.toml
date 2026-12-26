@@ -1,0 +1,25 @@
+name = "strikegrid-worker"
+main = "src/index.js"
+compatibility_date = "2025-02-01"
+
+[vars]
+PI_API_URL = "https://api.minepi.com"
+PEGPAY_API_URL = "https://pi-gateway-app.pages.dev"
+
+[[durable_objects.bindings]]
+name = "MATCH_ROOMS"
+class_name = "MatchRoomDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MatchRoomDO"]
+
+# Held until Brenden approves live D1 creation & migration 0001_init.sql
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "strikegrid-db"
+# database_id = "REPLACE_WITH_D1_ID"
+
+[[services]]
+binding = "PEGPAY"
+service = "pi-gateway"

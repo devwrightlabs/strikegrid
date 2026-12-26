@@ -1,0 +1,15 @@
+{
+  "name": "strikegrid",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:client": "pnpm --dir client dev",
+    "build:client": "pnpm --dir client build",
+    "typecheck": "pnpm --dir client typecheck",
+    "test:client": "node --test client/test/*.test.mjs",
+    "test:worker": "node --test worker/test/*.test.mjs",
+    "test": "node --test client/test/*.test.mjs worker/test/*.test.mjs",
+    "check:syntax": "node --check worker/src/index.js && node --check worker/src/MatchRoomDO.js && node --check worker/src/pegpay.js && node --check worker/src/leaderboard.js && node --check client/public/_worker.js"
+  }
+}

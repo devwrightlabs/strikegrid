@@ -1,0 +1,23 @@
+{
+  "name": "StrikeGrid",
+  "short_name": "StrikeGrid",
+  "description": "Stylized 3D WebGL2 4v4 multiplayer arena shooter for Pi Browser.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070B14",
+  "theme_color": "#06B6D4",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
