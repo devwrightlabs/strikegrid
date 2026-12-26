@@ -145,6 +145,7 @@ async function handleMatchReport(request, env) {
   const blitzBonus = mode === "blitz" ? 45 : 0;
   const pointsDelta = (won ? 85 : 25) + kills * 6 + topStreak * 8 + blitzBonus;
 
+  let persisted = false;
   if (env?.DB && uid !== "guest") {
     try {
       const matchId = crypto.randomUUID();
@@ -169,8 +170,9 @@ async function handleMatchReport(request, env) {
       )
         .bind(uid, username, kills, deaths, won ? 1 : 0, topStreak, 100 + pointsDelta)
         .run();
+      persisted = true;
     } catch {
-      // Non-fatal if D1 migration is held
+      persisted = false;
     }
   }
 
@@ -178,8 +180,10 @@ async function handleMatchReport(request, env) {
   const tierInfo = computeRankTier(estimatedTotalPoints);
 
   return json({
-    recorded: true,
-    mode,
+    recorded: persisted,
+    persisted,
+    mode: persisted ? mode : "local_only",
+    matchMode: mode,
     pointsDelta,
     blitzBonus,
     rankTier: tierInfo.tier,
@@ -228,6 +232,53 @@ async function handleShopCheckout(request, env) {
     nonCustodial: true,
     attribution: "Powered by PegPay",
   });
+}
+
+
+function generateRoomCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  let suffix = "";
+  for (let i = 0; i < 4; i++) suffix += chars[bytes[i] % chars.length];
+  return `SG-${suffix}`;
+}
+
+function rematchPayload(roomCode, fromRoom = null) {
+  return {
+    roomCode,
+    fromRoom,
+    inviteUrl: `https://strikegrid-app.pages.dev/?room=${encodeURIComponent(roomCode)}`,
+    rematch: true,
+  };
+}
+
+async function notifyRematch(env, fromCode, rematchCode) {
+  if (!env?.MATCH_ROOMS) return false;
+  try {
+    const id = env.MATCH_ROOMS.idFromName(fromCode);
+    const stub = env.MATCH_ROOMS.get(id);
+    const res = await stub.fetch(
+      new Request(
+        `https://match.internal/rematch?code=${encodeURIComponent(fromCode)}&rematch=${encodeURIComponent(rematchCode)}`,
+        { method: "POST" }
+      )
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function handleRoomCreate() {
+  const roomCode = generateRoomCode();
+  return json(rematchPayload(roomCode));
+}
+
+async function handleRematch(request, env, code) {
+  const fromRoom = code.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 12) || "SG-MAIN";
+  const roomCode = generateRoomCode();
+  const notified = await notifyRematch(env, fromRoom, roomCode);
+  return json({ ...rematchPayload(roomCode, fromRoom), notified });
 }
 
 async function handleRoomRoute(request, env, code, isWs) {
@@ -291,6 +342,15 @@ export default {
 
     if (request.method === "POST" && pathname === "/api/shop/checkout") {
       return handleShopCheckout(request, env);
+    }
+
+    if (request.method === "POST" && pathname === "/api/rooms/create") {
+      return handleRoomCreate();
+    }
+
+    const rematchMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/rematch$/);
+    if (rematchMatch && request.method === "POST") {
+      return handleRematch(request, env, decodeURIComponent(rematchMatch[1]));
     }
 
     const roomWsMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/ws$/);

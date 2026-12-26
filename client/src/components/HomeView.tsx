@@ -14,7 +14,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { WEAPON_LIST, type WeaponId } from "../game/Weapons";
+import { WEAPON_LIST, WEAPONS, type WeaponId } from "../game/Weapons";
 import type { MatchMode } from "../game/ArenaEngine";
 import {
   fetchLeaderboard,
@@ -37,6 +37,8 @@ interface HomeViewProps {
   roomCode: string;
   onRoomCodeChange: (code: string) => void;
   onDeploy: (mode: MatchMode, roomCode: string) => void;
+  onOpenSettings: () => void;
+  onNavigate: (path: string) => void;
 }
 
 export function HomeView({
@@ -49,8 +51,11 @@ export function HomeView({
   roomCode,
   onRoomCodeChange,
   onDeploy,
+  onOpenSettings,
+  onNavigate,
 }: HomeViewProps) {
   const [standings, setStandings] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardSource, setLeaderboardSource] = useState<string>("seeded");
   const [catalog, setCatalog] = useState<ShopCatalogResponse | null>(null);
   const [copied, setCopied] = useState(false);
   const [joinInput, setJoinInput] = useState(roomCode);
@@ -63,7 +68,10 @@ export function HomeView({
 
   useEffect(() => {
     fetchLeaderboard()
-      .then((res) => setStandings(res.standings))
+      .then((res) => {
+        setStandings(res.standings);
+        setLeaderboardSource(res.source);
+      })
       .catch(() => {});
     fetchShopCatalog()
       .then((res) => setCatalog(res))
@@ -109,6 +117,12 @@ export function HomeView({
 
   return (
     <div className="sg-grid-bg min-h-screen w-full overflow-x-hidden text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:inline-flex focus:min-h-[44px] focus:items-center focus:rounded-xl focus:bg-cyan-400 focus:px-4 focus:text-sm focus:font-black focus:text-slate-950"
+      >
+        Skip to content
+      </a>
       {/* Top Navigation Header */}
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
@@ -120,6 +134,25 @@ export function HomeView({
             </div>
           </div>
 
+          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+            {[
+              ["/arena", "Arena"],
+              ["/leaderboard", "Leaderboard"],
+              ["/armory", "Armory"],
+            ].map(([path, label]) => (
+              <a
+                key={path}
+                href={path}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate(path);
+                }}
+                className="inline-flex min-h-[44px] items-center px-3 text-sm font-bold text-slate-200 hover:text-cyan-200"
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
           <div className="flex items-center gap-2">
             {user ? (
               <div className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 text-xs font-bold text-cyan-200">
@@ -141,7 +174,27 @@ export function HomeView({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-10 px-4 py-6 sm:py-10">
+      <nav aria-label="Primary" className="mx-auto flex max-w-6xl items-center gap-1 px-4 pt-2 md:hidden">
+        {[
+          ["/arena", "Arena"],
+          ["/leaderboard", "Leaderboard"],
+          ["/armory", "Armory"],
+        ].map(([path, label]) => (
+          <a
+            key={path}
+            href={path}
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate(path);
+            }}
+            className="inline-flex min-h-[44px] items-center px-3 text-sm font-bold text-slate-200"
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
+
+      <main id="main-content" className="mx-auto max-w-6xl space-y-10 px-4 py-6 sm:py-10">
         {authError && (
           <div
             role="alert"
@@ -192,6 +245,13 @@ export function HomeView({
                 Daily 3-Min Blitz Challenge
               </button>
             </div>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900/80 px-4 text-sm font-bold text-cyan-200"
+            >
+              Controls &amp; 60 FPS
+            </button>
           </div>
 
           {/* Right Panel: Loadout & 1-Tap Squad Room */}
@@ -228,6 +288,27 @@ export function HomeView({
                   );
                 })}
               </div>
+              <div className="mt-3 space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3" data-testid="loadout-stats">
+                <p className="text-xs font-bold text-slate-300">{WEAPONS[selectedWeapon].name}</p>
+                {[
+                  { label: "Damage", value: WEAPONS[selectedWeapon].damage * WEAPONS[selectedWeapon].pellets, max: Math.max(...WEAPON_LIST.map((w) => w.damage * w.pellets)), display: String(WEAPONS[selectedWeapon].damage * WEAPONS[selectedWeapon].pellets) },
+                  { label: "Fire Rate", value: 1000 / WEAPONS[selectedWeapon].fireRateMs, max: Math.max(...WEAPON_LIST.map((w) => 1000 / w.fireRateMs)), display: `${(1000 / WEAPONS[selectedWeapon].fireRateMs).toFixed(1)}/s` },
+                  { label: "Range", value: WEAPONS[selectedWeapon].range, max: Math.max(...WEAPON_LIST.map((w) => w.range)), display: String(WEAPONS[selectedWeapon].range) },
+                ].map((stat) => (
+                  <div key={stat.label}>
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
+                      <span>{stat.label}</span>
+                      <span>{stat.display}</span>
+                    </div>
+                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800" aria-hidden="true">
+                      <div
+                        className="h-full rounded-full bg-cyan-400"
+                        style={{ width: `${Math.max(8, Math.round((stat.value / stat.max) * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="border-t border-slate-800 pt-4">
@@ -243,7 +324,7 @@ export function HomeView({
                     setJoinInput(next);
                     onRoomCodeChange(next);
                   }}
-                  className="min-h-[36px] text-xs font-bold text-cyan-300 hover:text-cyan-200"
+                  className="inline-flex min-h-[44px] items-center px-2 text-xs font-bold text-cyan-300 hover:text-cyan-200"
                 >
                   New Code
                 </button>
@@ -314,12 +395,19 @@ export function HomeView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Trophy className="h-5 w-5 text-amber-400" />
-              <h2 className="text-lg font-black text-white">Ranked Pi Leaderboards</h2>
+              <h2 className="text-lg font-black text-white">
+                {leaderboardSource === "seeded" ? "Sample / Demo Standings" : "Ranked Pi Leaderboards"}
+              </h2>
             </div>
             <span className="rounded-full border border-slate-700 bg-slate-950 px-3 py-1 text-xs font-bold text-cyan-300">
-              Season 1 · Top Operators
+              {leaderboardSource === "seeded" ? "Sample / Demo Standings" : "Season 1 · Top Operators"}
             </span>
           </div>
+          {leaderboardSource === "seeded" && (
+            <p className="mt-2 text-xs font-semibold text-amber-200">
+              Sample rivals — ranked standings begin when live leaderboards open.
+            </p>
+          )}
 
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
@@ -414,11 +502,30 @@ export function HomeView({
       </main>
 
       <footer className="border-t border-slate-800/80 bg-slate-950/90 py-6">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:flex-row">
-          <p>StrikeGrid · Built by DevWright Labs · Powered by PegPay</p>
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 text-sm text-slate-400 sm:flex-row">
+          <p className="text-sm">StrikeGrid · Built by DevWright Labs · Powered by PegPay</p>
+          <nav className="flex flex-wrap items-center justify-center gap-1" aria-label="Legal">
+            {[
+              ["/terms", "Terms"],
+              ["/privacy", "Privacy"],
+              ["/refund", "Refund"],
+            ].map(([path, label]) => (
+              <a
+                key={path}
+                href={path}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate(path);
+                }}
+                className="inline-flex min-h-[44px] items-center px-3 text-sm font-bold text-cyan-300 hover:text-cyan-200"
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
           <a
             href="mailto:devwrightlabs@gmail.com"
-            className="inline-flex min-h-[44px] items-center text-cyan-300 hover:text-cyan-200"
+            className="inline-flex min-h-[44px] items-center text-sm text-cyan-300 hover:text-cyan-200"
           >
             devwrightlabs@gmail.com
           </a>

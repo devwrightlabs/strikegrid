@@ -187,6 +187,21 @@ export class MatchRoomDO {
       }
     }
 
+    const rematchCode = url.searchParams.get("rematch");
+    if (request.method === "POST" && rematchCode) {
+      const nextCode = rematchCode.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 12);
+      this.broadcast({
+        type: "rematch",
+        roomCode: nextCode,
+        fromRoom: this.roomCode,
+        inviteUrl: `https://strikegrid-app.pages.dev/?room=${encodeURIComponent(nextCode)}`,
+      });
+      return new Response(
+        JSON.stringify({ ok: true, roomCode: nextCode, fromRoom: this.roomCode, peers: this.peers.size }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
     if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       if (this.peers.size >= MAX_PLAYERS) {
         return new Response(JSON.stringify({ error: "ROOM_FULL" }), {

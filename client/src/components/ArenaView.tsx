@@ -7,6 +7,7 @@ import {
   Radar,
   RefreshCw,
   Shield,
+  Settings,
   Volume2,
   VolumeX,
   Zap,
@@ -23,6 +24,8 @@ import { WEAPON_LIST, WEAPONS, type WeaponId } from "../game/Weapons";
 import { submitMatchReport, type MatchReportResponse } from "../lib/api";
 import { sfx } from "../lib/sfx";
 import { MvpCard } from "./MvpCard";
+import { HudSettingsModal } from "./HudSettingsModal";
+import { TOUCH_SCALE_PX, type HudSettings } from "../lib/hudSettings";
 
 interface ArenaViewProps {
   mode: MatchMode;
@@ -30,7 +33,10 @@ interface ArenaViewProps {
   username: string;
   uid: string;
   initialWeapon: WeaponId;
+  settings: HudSettings;
+  onSettingsChange: (next: HudSettings) => void;
   onExit: () => void;
+  onJoinRoom: (code: string, mode: MatchMode) => void;
 }
 
 function formatTime(sec: number): string {
@@ -45,7 +51,10 @@ export function ArenaView({
   username,
   uid,
   initialWeapon,
+  settings,
+  onSettingsChange,
   onExit,
+  onJoinRoom,
 }: ArenaViewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ArenaEngine | null>(null);
@@ -54,6 +63,8 @@ export function ArenaView({
   const [matchSummary, setMatchSummary] = useState<MatchResultSummary | null>(null);
   const [matchReport, setMatchReport] = useState<MatchReportResponse | null>(null);
   const [matchKey, setMatchKey] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeRoom, setActiveRoom] = useState(roomCode);
 
   // Dual-stick mobile touch state
   const joyOrigin = useRef<{ x: number; y: number } | null>(null);
@@ -69,7 +80,7 @@ export function ArenaView({
     const engine = new ArenaEngine({
       container: el,
       mode,
-      roomCode,
+      roomCode: activeRoom,
       username,
       initialWeapon,
       onHud: (snapshot) => setHud(snapshot),
@@ -97,7 +108,7 @@ export function ArenaView({
       engine.dispose();
       engineRef.current = null;
     };
-  }, [mode, roomCode, username, uid, initialWeapon, matchKey]);
+  }, [mode, activeRoom, username, uid, initialWeapon, matchKey]);
 
   const handleJoyStart = (e: TouchEvent<HTMLDivElement>) => {
     const t = e.changedTouches[0];
@@ -242,13 +253,18 @@ export function ArenaView({
             </span>
             <span className="text-xs font-black text-amber-400">{hud?.omegaScore ?? 0} OMEGA</span>
           </div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
-            <span>{roomCode}</span>
+          <div className="flex items-center gap-2 whitespace-nowrap text-xs font-semibold text-slate-300">
+            <span>{activeRoom}</span>
             <span>·</span>
             <span>
               K {hud?.kills ?? 0} / D {hud?.deaths ?? 0}
             </span>
           </div>
+          {settings.performanceMode && (
+            <span className="rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-xs font-bold text-cyan-200">
+              60 FPS Perf
+            </span>
+          )}
         </div>
 
         {/* Top-Right Controls & Kill Feed */}
@@ -275,6 +291,17 @@ export function ArenaView({
               <Pause className="h-4 w-4" />
             </button>
           </div>
+          <button
+            type="button"
+            aria-label="HUD and performance settings"
+            onClick={() => {
+              engineRef.current?.setPaused(true);
+              setSettingsOpen(true);
+            }}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-950/85 text-slate-200 hover:bg-slate-800"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
 
           {/* Floating Kill Feed */}
           <div className="hidden flex-col items-end gap-1 sm:flex">
@@ -308,7 +335,7 @@ export function ArenaView({
         onTouchStart={handleLookStart}
         onTouchMove={handleLookMove}
         onTouchEnd={handleLookEnd}
-        className="absolute right-0 top-24 bottom-44 z-20 w-1/2 lg:hidden"
+        className={`absolute top-24 bottom-44 z-20 w-1/2 lg:hidden ${settings.handedness === "left" ? "left-0" : "right-0"}`}
         aria-label="Touch aim area"
       />
 
@@ -356,18 +383,29 @@ export function ArenaView({
       </div>
 
       {/* Mobile Dual-Stick Controls + Action Cluster (<1024px) */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-44 z-30 flex items-end justify-between px-4 lg:hidden">
+      <div
+        className={`pointer-events-none absolute inset-x-0 bottom-44 z-30 flex items-end justify-between px-4 lg:hidden ${
+          settings.handedness === "left" ? "flex-row-reverse" : ""
+        }`}
+        style={{ opacity: settings.hudOpacity }}
+        data-handedness={settings.handedness}
+      >
         {/* Left Virtual Joystick */}
         <div
           onTouchStart={handleJoyStart}
           onTouchMove={handleJoyMove}
           onTouchEnd={handleJoyEnd}
           aria-label="Movement joystick"
-          className="pointer-events-auto relative flex h-24 w-24 items-center justify-center rounded-full border-2 border-cyan-500/40 bg-slate-950/60 backdrop-blur-sm"
+          className="pointer-events-auto relative flex items-center justify-center rounded-full border-2 border-cyan-500/40 bg-slate-950/60 backdrop-blur-sm"
+          style={{ width: TOUCH_SCALE_PX[settings.touchScale].joystick, height: TOUCH_SCALE_PX[settings.touchScale].joystick, minWidth: 44, minHeight: 44 }}
         >
           <div
-            className="h-10 w-10 rounded-full bg-cyan-400/80 shadow-lg"
-            style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
+            className="rounded-full bg-cyan-400/80 shadow-lg"
+            style={{
+              width: TOUCH_SCALE_PX[settings.touchScale].knob,
+              height: TOUCH_SCALE_PX[settings.touchScale].knob,
+              transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
+            }}
           />
         </div>
 
@@ -388,7 +426,8 @@ export function ArenaView({
             <button
               type="button"
               onClick={() => engineRef.current?.triggerReload()}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-950/80 px-3 text-xs font-bold text-slate-200"
+              className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-950/80 px-3 text-xs font-bold text-slate-200"
+              style={{ minHeight: TOUCH_SCALE_PX[settings.touchScale].action, minWidth: 44 }}
             >
               <RefreshCw className="h-4 w-4" />
             </button>
@@ -397,7 +436,8 @@ export function ArenaView({
             <button
               type="button"
               onClick={() => engineRef.current?.triggerJump()}
-              className="min-h-[48px] min-w-[56px] rounded-xl border border-cyan-500/40 bg-slate-950/80 px-3 text-xs font-extrabold text-cyan-200"
+              className="rounded-xl border border-cyan-500/40 bg-slate-950/80 px-3 text-xs font-extrabold text-cyan-200"
+              style={{ minHeight: TOUCH_SCALE_PX[settings.touchScale].action, minWidth: 56 }}
             >
               JUMP
             </button>
@@ -406,7 +446,8 @@ export function ArenaView({
               onTouchStart={() => engineRef.current?.setTouchFire(true)}
               onTouchEnd={() => engineRef.current?.setTouchFire(false)}
               onClick={() => engineRef.current?.setTouchFire(true)}
-              className="inline-flex min-h-[56px] min-w-[72px] items-center justify-center gap-1 rounded-2xl bg-amber-400 px-4 text-xs font-black text-slate-950 shadow-lg shadow-amber-500/30"
+              className="inline-flex items-center justify-center gap-1 rounded-2xl bg-amber-400 px-4 text-xs font-black text-slate-950 shadow-lg shadow-amber-500/30"
+              style={{ minHeight: TOUCH_SCALE_PX[settings.touchScale].fire, minWidth: 72 }}
             >
               <Crosshair className="h-4 w-4" />
               FIRE
@@ -548,14 +589,31 @@ export function ArenaView({
         </div>
       )}
 
+      {settingsOpen && (
+        <HudSettingsModal
+          settings={settings}
+          onChange={(next) => {
+            onSettingsChange(next);
+            engineRef.current?.applyPerformanceMode(next.performanceMode);
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
       {/* Post-Match MVP Highlight Card */}
       {matchSummary && (
         <MvpCard
-          summary={matchSummary}
+          summary={{ ...matchSummary, roomCode: activeRoom }}
           report={matchReport}
           username={username}
           onPlayAgain={() => setMatchKey((k) => k + 1)}
           onReturnHome={onExit}
+          onJoinRematch={(code) => {
+            setActiveRoom(code);
+            setMatchSummary(null);
+            setMatchKey((k) => k + 1);
+            onJoinRoom(code, mode);
+          }}
         />
       )}
     </div>
