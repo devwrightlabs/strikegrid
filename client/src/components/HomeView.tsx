@@ -504,25 +504,6 @@ export function HomeView({
       <footer className="border-t border-slate-800/80 bg-slate-950/90 py-6">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 text-sm text-slate-400 sm:flex-row">
           <p className="text-sm">StrikeGrid · Built by DevWright Labs · Powered by PegPay</p>
-          <nav className="flex flex-wrap items-center justify-center gap-1" aria-label="Legal">
-            {[
-              ["/terms", "Terms"],
-              ["/privacy", "Privacy"],
-              ["/refund", "Refund"],
-            ].map(([path, label]) => (
-              <a
-                key={path}
-                href={path}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate(path);
-                }}
-                className="inline-flex min-h-[44px] items-center px-3 text-sm font-bold text-cyan-300 hover:text-cyan-200"
-              >
-                {label}
-              </a>
-            ))}
-          </nav>
           <a
             href="mailto:devwrightlabs@gmail.com"
             className="inline-flex min-h-[44px] items-center text-sm text-cyan-300 hover:text-cyan-200"

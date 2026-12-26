@@ -108,31 +108,3 @@ test("Pages _worker.js returns HTTP 404 text/plain for missing static assets", a
     assert.equal(ct.includes("text/html"), false, asset);
   }
 });
-
-test("Pages _worker.js serves legal routes with unique titles and canonical links", async () => {
-  const env = {
-    ASSETS: {
-      async fetch() {
-        return new Response("<!doctype html><html><head><title>StrikeGrid</title></head><body>StrikeGrid</body></html>", {
-          status: 200,
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        });
-      },
-    },
-  };
-  const terms = await pagesWorker.fetch(new Request("https://strikegrid-app.pages.dev/terms"), env);
-  assert.equal(terms.status, 200);
-  const termsHtml = await terms.text();
-  assert.equal(termsHtml.includes("<title>Terms of Service — StrikeGrid</title>"), true);
-  assert.equal(termsHtml.includes('rel="canonical" href="https://strikegrid-app.pages.dev/terms"'), true);
-
-  const privacy = await pagesWorker.fetch(new Request("https://strikegrid-app.pages.dev/privacy"), env);
-  const privacyHtml = await privacy.text();
-  assert.equal(privacy.status, 200);
-  assert.equal(privacyHtml.includes("<title>Privacy Policy — StrikeGrid</title>"), true);
-
-  const refund = await pagesWorker.fetch(new Request("https://strikegrid-app.pages.dev/refund"), env);
-  const refundHtml = await refund.text();
-  assert.equal(refund.status, 200);
-  assert.equal(refundHtml.includes("<title>Refund Policy — StrikeGrid</title>"), true);
-});

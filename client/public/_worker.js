@@ -9,7 +9,7 @@ const CSP =
 
 const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()";
 
-const SPA_ROUTES = new Set(["/", "/arena", "/leaderboard", "/armory", "/terms", "/privacy", "/refund"]);
+const SPA_ROUTES = new Set(["/", "/arena", "/leaderboard", "/armory"]);
 
 const ROUTE_META = {
   "/": {
@@ -27,18 +27,6 @@ const ROUTE_META = {
   "/armory": {
     title: "Cosmetic Armory — StrikeGrid",
     canonical: "https://strikegrid-app.pages.dev/armory",
-  },
-  "/terms": {
-    title: "Terms of Service — StrikeGrid",
-    canonical: "https://strikegrid-app.pages.dev/terms",
-  },
-  "/privacy": {
-    title: "Privacy Policy — StrikeGrid",
-    canonical: "https://strikegrid-app.pages.dev/privacy",
-  },
-  "/refund": {
-    title: "Refund Policy — StrikeGrid",
-    canonical: "https://strikegrid-app.pages.dev/refund",
   },
 };
 

@@ -2,29 +2,20 @@ import { useEffect, useState } from "react";
 import { ArenaView } from "./components/ArenaView";
 import { HomeView } from "./components/HomeView";
 import { HudSettingsModal } from "./components/HudSettingsModal";
-import { LegalView, type LegalPage } from "./components/LegalView";
 import type { MatchMode } from "./game/ArenaEngine";
 import type { WeaponId } from "./game/Weapons";
 import { generateRoomCode } from "./lib/api";
 import { loadHudSettings, saveHudSettings, type HudSettings } from "./lib/hudSettings";
 import { ensurePiInitialized, signInWithPi, type PiAuthUser } from "./lib/piSandbox";
 
-type RouteView = "home" | "arena" | LegalPage;
+type RouteView = "home" | "arena";
 
 function normalizePath(pathname: string): string {
   if (pathname.length > 1 && pathname.endsWith("/")) return pathname.slice(0, -1);
   return pathname || "/";
 }
 
-function legalFromPath(pathname: string): LegalPage | null {
-  const path = normalizePath(pathname);
-  if (path === "/terms" || path === "/privacy" || path === "/refund") return path.slice(1) as LegalPage;
-  return null;
-}
-
 function viewFromPath(pathname: string): RouteView {
-  const legal = legalFromPath(pathname);
-  if (legal) return legal;
   if (normalizePath(pathname) === "/arena") return "arena";
   return "home";
 }
@@ -34,9 +25,6 @@ const PAGE_TITLES: Record<string, string> = {
   "/arena": "Arena — StrikeGrid",
   "/leaderboard": "Ranked Leaderboards — StrikeGrid",
   "/armory": "Cosmetic Armory — StrikeGrid",
-  "/terms": "Terms of Service — StrikeGrid",
-  "/privacy": "Privacy Policy — StrikeGrid",
-  "/refund": "Refund Policy — StrikeGrid",
 };
 
 function syncDocumentMeta(pathname: string) {
@@ -138,10 +126,6 @@ export default function App() {
     }
     syncDocumentMeta("/arena");
   };
-
-  if (view === "terms" || view === "privacy" || view === "refund") {
-    return <LegalView page={view} onNavigate={navigate} />;
-  }
 
   if (view === "arena") {
     return (
