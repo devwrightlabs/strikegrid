@@ -87,3 +87,24 @@ test("Pages _worker.js returns real HTTP 404 + X-Robots-Tag: noindex, nofollow f
   const html = await resp.text();
   assert.ok(html.includes("<h1>Page not found</h1>"));
 });
+
+test("Pages _worker.js returns HTTP 404 text/plain for missing static assets", async () => {
+  const env = {
+    ASSETS: {
+      async fetch() {
+        return new Response("<!doctype html><html><body>StrikeGrid</body></html>", {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      },
+    },
+  };
+  for (const asset of ["/missing-asset.js", "/assets/does-not-exist.css", "/nope.png", "/foo.json", "/bar.wasm", "/test.map", "/bad.svg"]) {
+    const resp = await pagesWorker.fetch(new Request("https://strikegrid-app.pages.dev" + asset), env);
+    assert.equal(resp.status, 404, asset);
+    assert.equal(resp.headers.get("X-Robots-Tag"), "noindex, nofollow", asset);
+    const ct = resp.headers.get("Content-Type") || "";
+    assert.equal(ct.includes("text/plain"), true, asset);
+    assert.equal(ct.includes("text/html"), false, asset);
+  }
+});

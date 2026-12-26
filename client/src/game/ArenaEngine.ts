@@ -14,6 +14,7 @@ import { getBotName, pickSpawn, updateBotAI, type BotEntity } from "./BotAI";
 import { MultiplayerClient } from "./MultiplayerClient";
 import { WEAPONS, type WeaponId } from "./Weapons";
 import { sfx } from "../lib/sfx";
+import { loadHudSettings } from "../lib/hudSettings";
 
 export type MatchMode = "standard" | "blitz";
 
@@ -186,6 +187,7 @@ export class ArenaEngine {
   private touchMoveX = 0;
   private touchMoveY = 0;
   private autoFire = false;
+  private performanceMode = false;
 
   // Loop
   private rafId = 0;
@@ -225,8 +227,15 @@ export class ArenaEngine {
     this.camera.add(this.viewmodelPivot);
     this.scene.add(this.camera);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const hudSettings = loadHudSettings();
+    this.performanceMode = hudSettings.performanceMode;
+    this.autoFire = hudSettings.autoFireDefault;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.performanceMode,
+      powerPreference: "high-performance",
+    });
+    this.renderer.shadowMap.enabled = false;
+    this.applyPerformanceMode(this.performanceMode);
     this.renderer.setSize(width, height);
     this.renderer.domElement.style.display = "block";
     this.renderer.domElement.style.width = "100%";
@@ -404,6 +413,18 @@ export class ArenaEngine {
     if (active) this.tryFire(performance.now());
   }
 
+  public applyPerformanceMode(enabled: boolean) {
+    this.performanceMode = enabled;
+    this.renderer.shadowMap.enabled = false;
+    const ratio = enabled ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(ratio);
+    const width = Math.max(320, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(240, this.container.clientHeight || window.innerHeight);
+    this.renderer.setSize(width, height);
+    if (enabled) this.scene.fog = null;
+    else this.scene.fog = new THREE.FogExp2(0x0b1528, 0.011);
+  }
+
   public toggleAutoFire() {
     this.autoFire = !this.autoFire;
     this.emitHud(performance.now());
@@ -522,7 +543,15 @@ export class ArenaEngine {
     const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85 });
     const line = new THREE.Line(geo, mat);
     this.scene.add(line);
-    this.tracers.push({ line, expiresAt: now + 85 });
+    this.tracers.push({ line, expiresAt: now + (this.performanceMode ? 55 : 85) });
+    const cap = this.performanceMode ? 8 : 28;
+    while (this.tracers.length > cap) {
+      const old = this.tracers.shift();
+      if (!old) break;
+      this.scene.remove(old.line);
+      old.line.geometry.dispose();
+      (old.line.material as THREE.Material).dispose();
+    }
   }
 
   private tryFire(now: number) {

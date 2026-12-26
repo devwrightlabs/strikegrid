@@ -11,6 +11,55 @@ const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()";
 
 const SPA_ROUTES = new Set(["/", "/arena", "/leaderboard", "/armory"]);
 
+const ROUTE_META = {
+  "/": {
+    title: "StrikeGrid — 3D 4v4 Arena Shooter",
+    canonical: "https://strikegrid-app.pages.dev/",
+  },
+  "/arena": {
+    title: "Arena — StrikeGrid",
+    canonical: "https://strikegrid-app.pages.dev/arena",
+  },
+  "/leaderboard": {
+    title: "Ranked Leaderboards — StrikeGrid",
+    canonical: "https://strikegrid-app.pages.dev/leaderboard",
+  },
+  "/armory": {
+    title: "Cosmetic Armory — StrikeGrid",
+    canonical: "https://strikegrid-app.pages.dev/armory",
+  },
+};
+
+function missingAssetResponse() {
+  return new Response("Not Found", {
+    status: 404,
+    headers: applySecurityHeaders(
+      new Headers({
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Robots-Tag": "noindex, nofollow",
+        "Cache-Control": "no-store",
+      })
+    ),
+  });
+}
+
+function applyRouteMeta(html, pathname) {
+  const meta = ROUTE_META[pathname] || ROUTE_META["/"];
+  let next = html;
+  if (/<title>[\s\S]*?<\/title>/i.test(next)) {
+    next = next.replace(/<title>[\s\S]*?<\/title>/i, `<title>${meta.title}</title>`);
+  } else {
+    next = next.replace(/<\/head>/i, `<title>${meta.title}</title></head>`);
+  }
+  const canonical = `<link rel="canonical" href="${meta.canonical}" />`;
+  if (/<link\s+rel=["']canonical["'][^>]*>/i.test(next)) {
+    next = next.replace(/<link\s+rel=["']canonical["'][^>]*>/i, canonical);
+  } else {
+    next = next.replace(/<\/head>/i, `${canonical}</head>`);
+  }
+  return next;
+}
+
 function isApiPath(pathname) {
   return pathname === "/api" || pathname.startsWith("/api/") || pathname === "/health" || pathname.startsWith("/health/");
 }
@@ -71,13 +120,25 @@ export default {
 
     if (isAssetPath(pathname)) {
       const assetResp = await env.ASSETS.fetch(request);
+      const contentType = (assetResp.headers.get("Content-Type") || "").toLowerCase();
+      const isIndexHtml = pathname === "/index.html";
+      if (!isIndexHtml && (assetResp.status === 404 || assetResp.status >= 400)) {
+        return missingAssetResponse();
+      }
+      if (!isIndexHtml && contentType.includes("text/html")) {
+        return missingAssetResponse();
+      }
+      if (!isIndexHtml && !contentType) {
+        const preview = await assetResp.clone().text();
+        const head = preview.trimStart().slice(0, 32).toLowerCase();
+        if (head.startsWith("<!doctype") || head.startsWith("<html")) {
+          return missingAssetResponse();
+        }
+      }
       const headers = applySecurityHeaders(new Headers(assetResp.headers));
       if (pathname === "/manifest.json") headers.set("Content-Type", "application/manifest+json; charset=utf-8");
       if (pathname === "/sitemap.xml") headers.set("Content-Type", "application/xml; charset=utf-8");
       if (pathname === "/robots.txt") headers.set("Content-Type", "text/plain; charset=utf-8");
-      if (assetResp.status === 404) {
-        headers.set("X-Robots-Tag", "noindex, nofollow");
-      }
       return new Response(assetResp.body, {
         status: assetResp.status,
         statusText: assetResp.statusText,
@@ -89,9 +150,10 @@ export default {
     if (SPA_ROUTES.has(normalized)) {
       const indexReq = new Request(new URL("/index.html", url.origin).toString(), { method: "GET" });
       const indexResp = await env.ASSETS.fetch(indexReq);
+      const html = applyRouteMeta(await indexResp.text(), normalized);
       const headers = applySecurityHeaders(new Headers(indexResp.headers));
       headers.set("Content-Type", "text/html; charset=utf-8");
-      return new Response(indexResp.body, { status: 200, headers });
+      return new Response(html, { status: 200, headers });
     }
 
     const notFoundHtml = `<!doctype html>

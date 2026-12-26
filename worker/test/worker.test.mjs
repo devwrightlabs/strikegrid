@@ -182,3 +182,57 @@ test("MatchRoomDO balances teams, computes 4v4 bot backfill, and syncs kills", (
   assert.equal(room.getRoomSummary().humanCount, 1);
   assert.equal(room.getRoomSummary().botSlots, 7);
 });
+
+test("POST /api/rooms/create and rematch return SG invite codes", async () => {
+  const created = await worker.fetch(new Request("https://strikegrid.test/api/rooms/create", { method: "POST" }), {});
+  assert.equal(created.status, 200);
+  const createdData = await created.json();
+  assert.match(createdData.roomCode, /^SG-[A-Z0-9]{4}$/);
+  assert.equal(createdData.inviteUrl, "https://strikegrid-app.pages.dev/?room=" + createdData.roomCode);
+
+  const rematch = await worker.fetch(
+    new Request("https://strikegrid.test/api/rooms/SG-ABCD/rematch", { method: "POST" }),
+    {}
+  );
+  assert.equal(rematch.status, 200);
+  const rematchData = await rematch.json();
+  assert.match(rematchData.roomCode, /^SG-[A-Z0-9]{4}$/);
+  assert.equal(rematchData.fromRoom, "SG-ABCD");
+  assert.equal(rematchData.inviteUrl.includes(rematchData.roomCode), true);
+});
+
+test("MatchRoomDO broadcasts rematch invite to connected squadmates", async () => {
+  const room = new MatchRoomDO({}, {});
+  room.roomCode = "SG-OLD1";
+  const sent = [];
+  room.handlePeerJoin("p1", { send: (m) => sent.push(JSON.parse(m)) }, { username: "PilotOne" });
+  const resp = await room.fetch(new Request("https://match.internal/rematch?code=SG-OLD1&rematch=SG-NEW9", { method: "POST" }));
+  assert.equal(resp.status, 200);
+  assert.equal(sent.some((m) => m.type === "rematch" && m.roomCode === "SG-NEW9"), true);
+});
+
+test("POST /api/matches/report returns recorded false when D1 is unbound", async () => {
+  const resp = await worker.fetch(
+    new Request("https://strikegrid.test/api/matches/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        uid: "pi-user-1",
+        username: "Pilot",
+        mode: "blitz",
+        won: true,
+        kills: 4,
+        deaths: 1,
+        shotsFired: 20,
+        shotsHit: 8,
+        topStreak: 3,
+      }),
+    }),
+    {}
+  );
+  assert.equal(resp.status, 200);
+  const data = await resp.json();
+  assert.equal(data.recorded, false);
+  assert.equal(data.persisted, false);
+  assert.equal(data.mode, "local_only");
+});
